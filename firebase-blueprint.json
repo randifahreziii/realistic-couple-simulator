@@ -1,0 +1,170 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil pribadi pemain termasuk preferensi hubungan dan kode pasangan.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nickname": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "role": { "type": "string", "enum": ["cowok", "cewek"] },
+        "activityPath": { "type": "string", "enum": ["kerja", "santai"] },
+        "favoriteFood": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "favoriteDrink": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "personality": { "type": "string", "enum": ["ambis", "bucin", "kalem", "ceria", "pelupa"] },
+        "jealousyLevel": { "type": "number" },
+        "possessiveLevel": { "type": "number" },
+        "noOppositeSexFriends": { "type": "boolean" },
+        "protectiveLevel": { "type": "number" },
+        "pairCode": { "type": "string", "minLength": 6, "maxLength": 12, "pattern": "^[A-Z0-9]+$" },
+        "coupleId": { "type": "string", "maxLength": 128 },
+        "partnerUid": { "type": "string", "maxLength": 128 },
+        "personalMoney": { "type": "number" },
+        "totalEarned": { "type": "number" },
+        "vehicleTier": { "type": "string", "enum": ["ojek", "motor", "mobil"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "nickname", "role", "activityPath", "favoriteFood", "favoriteDrink",
+        "personality", "jealousyLevel", "possessiveLevel", "noOppositeSexFriends",
+        "protectiveLevel", "pairCode", "coupleId", "partnerUid", "personalMoney",
+        "totalEarned", "vehicleTier", "createdAt", "updatedAt"
+      ]
+    },
+    "PairCodeDirectory": {
+      "title": "PairCodeDirectory",
+      "description": "Direktori kode pasangan untuk menghubungkan dua akun tanpa PII.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 6, "maxLength": 12, "pattern": "^[A-Z0-9]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nickname": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "role": { "type": "string", "enum": ["cowok", "cewek"] },
+        "isPaired": { "type": "boolean" },
+        "coupleId": { "type": "string", "maxLength": 128 },
+        "partnerUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "ownerUid", "nickname", "role", "isPaired", "coupleId", "partnerUid", "createdAt", "updatedAt"]
+    },
+    "CoupleRoom": {
+      "title": "CoupleRoom",
+      "description": "Status hubungan bersama antara dua pemain yang berpasangan.",
+      "type": "object",
+      "properties": {
+        "userA": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userB": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["active", "broken"] },
+        "romanticLevel": { "type": "number" },
+        "communicationLevel": { "type": "number" },
+        "sharedSavings": { "type": "number" },
+        "housingTier": { "type": "string", "enum": ["kost", "kontrakan", "apartemen"] },
+        "livingTogether": { "type": "boolean" },
+        "timePriority": { "type": "string", "enum": ["pasangan", "seimbang"] },
+        "dayCount": { "type": "number" },
+        "gameHour": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userA", "userB", "status", "romanticLevel", "communicationLevel",
+        "sharedSavings", "housingTier", "livingTogether", "timePriority",
+        "dayCount", "gameHour", "createdAt", "updatedAt"
+      ]
+    },
+    "CoupleMemberState": {
+      "title": "CoupleMemberState",
+      "description": "Status harian dan profil karakter aktif tiap anggota dalam ruang pasangan.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nickname": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "role": { "type": "string", "enum": ["cowok", "cewek"] },
+        "activityPath": { "type": "string", "enum": ["kerja", "santai"] },
+        "favoriteFood": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "favoriteDrink": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "personality": { "type": "string", "enum": ["ambis", "bucin", "kalem", "ceria", "pelupa"] },
+        "jealousyLevel": { "type": "number" },
+        "possessiveLevel": { "type": "number" },
+        "noOppositeSexFriends": { "type": "boolean" },
+        "protectiveLevel": { "type": "number" },
+        "vehicleTier": { "type": "string", "enum": ["ojek", "motor", "mobil"] },
+        "personalMoney": { "type": "number" },
+        "energy": { "type": "number" },
+        "mood": { "type": "number" },
+        "location": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "activityLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "isNgambek": { "type": "boolean" },
+        "ngambekReason": { "type": "string", "maxLength": 120 },
+        "forgotItem": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "nickname", "role", "activityPath", "favoriteFood", "favoriteDrink",
+        "personality", "jealousyLevel", "possessiveLevel", "noOppositeSexFriends",
+        "protectiveLevel", "vehicleTier", "personalMoney", "energy", "mood",
+        "location", "activityLabel", "isNgambek", "ngambekReason", "forgotItem", "updatedAt"
+      ]
+    },
+    "CoupleMessage": {
+      "title": "CoupleMessage",
+      "description": "Pesan obrolan WA real-time antara kedua pasangan.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "kind": { "type": "string", "enum": ["chat", "quick", "system", "gofood", "transfer"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "senderName", "text", "kind", "createdAt"]
+    },
+    "CoupleEvent": {
+      "title": "CoupleEvent",
+      "description": "Notifikasi aksi interaktif (jemputan, transfer, gofood, panggilan, lupa barang, ngebujuk).",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["pickup_request", "gofood", "transfer", "call", "videocall", "forgot_item", "bujuk", "date_invite"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "detail": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "amount": { "type": "number" },
+        "itemName": { "type": "string", "maxLength": 60 },
+        "isFavoriteMatch": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined", "driver_sent", "completed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "toUid", "type", "title", "detail", "amount", "itemName", "isFavoriteMatch", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Profil pengguna privat milik masing-masing akun Google."
+    },
+    "/pairCodes/{code}": {
+      "schema": { "$ref": "#/entities/PairCodeDirectory" },
+      "description": "Pencarian kode pasangan permanen bebas PII."
+    },
+    "/couples/{coupleId}": {
+      "schema": { "$ref": "#/entities/CoupleRoom" },
+      "description": "Dokumen induk status hubungan pasangan."
+    },
+    "/couples/{coupleId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/CoupleMemberState" },
+      "description": "Status harian real-time milik masing-masing pasangan."
+    },
+    "/couples/{coupleId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/CoupleMessage" },
+      "description": "Riwayat pesan WA real-time antara pasangan."
+    },
+    "/couples/{coupleId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/CoupleEvent" },
+      "description": "Antrean event & permintaan aksi cepat antar-pasangan."
+    }
+  }
+}

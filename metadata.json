@@ -1,0 +1,6 @@
+{
+  "name": "Realistic Couple Simulator",
+  "description": "Game web simulasi kehidupan pasangan 3D stylized bergaya Clay-Toy dengan interaksi real-time, mengemudi interaktif, chat ala WhatsApp, dan sinkronisasi Firebase.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

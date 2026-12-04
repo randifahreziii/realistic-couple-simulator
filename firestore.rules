@@ -1,0 +1,426 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPairCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 12 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidRole(r) {
+      return r in ['cowok', 'cewek'];
+    }
+
+    function isValidPath(p) {
+      return p in ['kerja', 'santai'];
+    }
+
+    function isValidPersonality(p) {
+      return p in ['ambis', 'bucin', 'kalem', 'ceria', 'pelupa'];
+    }
+
+    function isValidVehicle(v) {
+      return v in ['ojek', 'motor', 'mobil'];
+    }
+
+    function isValidPercent(n) {
+      return n is number && n >= 0 && n <= 100;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'nickname', 'role', 'activityPath', 'favoriteFood', 'favoriteDrink',
+          'personality', 'jealousyLevel', 'possessiveLevel', 'noOppositeSexFriends',
+          'protectiveLevel', 'pairCode', 'coupleId', 'partnerUid', 'personalMoney',
+          'totalEarned', 'vehicleTier', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'nickname', 'role', 'activityPath', 'favoriteFood', 'favoriteDrink',
+          'personality', 'jealousyLevel', 'possessiveLevel', 'noOppositeSexFriends',
+          'protectiveLevel', 'pairCode', 'coupleId', 'partnerUid', 'personalMoney',
+          'totalEarned', 'vehicleTier', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid
+        && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 32
+        && isValidRole(data.role)
+        && isValidPath(data.activityPath)
+        && data.favoriteFood is string && data.favoriteFood.size() >= 1 && data.favoriteFood.size() <= 40
+        && data.favoriteDrink is string && data.favoriteDrink.size() >= 1 && data.favoriteDrink.size() <= 40
+        && isValidPersonality(data.personality)
+        && isValidPercent(data.jealousyLevel)
+        && isValidPercent(data.possessiveLevel)
+        && data.noOppositeSexFriends is bool
+        && isValidPercent(data.protectiveLevel)
+        && isValidPairCode(data.pairCode)
+        && data.coupleId is string && data.coupleId.size() <= 128
+        && data.partnerUid is string && data.partnerUid.size() <= 128
+        && data.personalMoney is number && data.personalMoney >= 0 && data.personalMoney <= 1000000000
+        && data.totalEarned is number && data.totalEarned >= 0 && data.totalEarned <= 1000000000
+        && isValidVehicle(data.vehicleTier)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPairCodeDoc(data, codeId) {
+      return data.keys().hasAll([
+          'code', 'ownerUid', 'nickname', 'role', 'isPaired', 'coupleId', 'partnerUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'ownerUid', 'nickname', 'role', 'isPaired', 'coupleId', 'partnerUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidPairCode(data.code) && data.code == codeId
+        && isValidId(data.ownerUid)
+        && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 32
+        && isValidRole(data.role)
+        && data.isPaired is bool
+        && data.coupleId is string && data.coupleId.size() <= 128
+        && data.partnerUid is string && data.partnerUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCoupleRoom(data) {
+      return data.keys().hasAll([
+          'userA', 'userB', 'status', 'romanticLevel', 'communicationLevel',
+          'sharedSavings', 'housingTier', 'livingTogether', 'timePriority',
+          'dayCount', 'gameHour', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userA', 'userB', 'status', 'romanticLevel', 'communicationLevel',
+          'sharedSavings', 'housingTier', 'livingTogether', 'timePriority',
+          'dayCount', 'gameHour', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.userA)
+        && isValidId(data.userB)
+        && data.userA != data.userB
+        && data.status in ['active', 'broken']
+        && isValidPercent(data.romanticLevel)
+        && isValidPercent(data.communicationLevel)
+        && data.sharedSavings is number && data.sharedSavings >= 0 && data.sharedSavings <= 1000000000
+        && data.housingTier in ['kost', 'kontrakan', 'apartemen']
+        && data.livingTogether is bool
+        && data.timePriority in ['pasangan', 'seimbang']
+        && data.dayCount is number && data.dayCount >= 1 && data.dayCount <= 10000
+        && data.gameHour is number && data.gameHour >= 0 && data.gameHour <= 24
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemberState(data, memberUid) {
+      return data.keys().hasAll([
+          'uid', 'nickname', 'role', 'activityPath', 'favoriteFood', 'favoriteDrink',
+          'personality', 'jealousyLevel', 'possessiveLevel', 'noOppositeSexFriends',
+          'protectiveLevel', 'vehicleTier', 'personalMoney', 'energy', 'mood',
+          'location', 'activityLabel', 'isNgambek', 'ngambekReason', 'forgotItem', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'nickname', 'role', 'activityPath', 'favoriteFood', 'favoriteDrink',
+          'personality', 'jealousyLevel', 'possessiveLevel', 'noOppositeSexFriends',
+          'protectiveLevel', 'vehicleTier', 'personalMoney', 'energy', 'mood',
+          'location', 'activityLabel', 'isNgambek', 'ngambekReason', 'forgotItem', 'updatedAt'
+        ])
+        && isValidId(data.uid) && data.uid == memberUid
+        && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 32
+        && isValidRole(data.role)
+        && isValidPath(data.activityPath)
+        && data.favoriteFood is string && data.favoriteFood.size() >= 1 && data.favoriteFood.size() <= 40
+        && data.favoriteDrink is string && data.favoriteDrink.size() >= 1 && data.favoriteDrink.size() <= 40
+        && isValidPersonality(data.personality)
+        && isValidPercent(data.jealousyLevel)
+        && isValidPercent(data.possessiveLevel)
+        && data.noOppositeSexFriends is bool
+        && isValidPercent(data.protectiveLevel)
+        && isValidVehicle(data.vehicleTier)
+        && data.personalMoney is number && data.personalMoney >= 0 && data.personalMoney <= 1000000000
+        && isValidPercent(data.energy)
+        && isValidPercent(data.mood)
+        && data.location is string && data.location.size() >= 1 && data.location.size() <= 40
+        && data.activityLabel is string && data.activityLabel.size() >= 1 && data.activityLabel.size() <= 80
+        && data.isNgambek is bool
+        && data.ngambekReason is string && data.ngambekReason.size() <= 120
+        && data.forgotItem is string && data.forgotItem.size() <= 40
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll(['senderUid', 'senderName', 'text', 'kind', 'createdAt'])
+        && data.keys().hasOnly(['senderUid', 'senderName', 'text', 'kind', 'createdAt'])
+        && isValidId(data.senderUid) && data.senderUid == request.auth.uid
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 32
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 300
+        && data.kind in ['chat', 'quick', 'system', 'gofood', 'transfer']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidEvent(data) {
+      return data.keys().hasAll([
+          'fromUid', 'toUid', 'type', 'title', 'detail', 'amount', 'itemName',
+          'isFavoriteMatch', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'fromUid', 'toUid', 'type', 'title', 'detail', 'amount', 'itemName',
+          'isFavoriteMatch', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.fromUid)
+        && isValidId(data.toUid)
+        && data.fromUid != data.toUid
+        && data.type in ['pickup_request', 'gofood', 'transfer', 'call', 'videocall', 'forgot_item', 'bujuk', 'date_invite']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.detail is string && data.detail.size() >= 1 && data.detail.size() <= 180
+        && data.amount is number && data.amount >= 0 && data.amount <= 1000000000
+        && data.itemName is string && data.itemName.size() <= 60
+        && data.isFavoriteMatch is bool
+        && data.status in ['pending', 'accepted', 'declined', 'driver_sent', 'completed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isCoupleMember(coupleId) {
+      return isVerified()
+        && isValidId(coupleId)
+        && exists(/databases/$(database)/documents/couples/$(coupleId))
+        && (
+          get(/databases/$(database)/documents/couples/$(coupleId)).data.userA == request.auth.uid ||
+          get(/databases/$(database)/documents/couples/$(coupleId)).data.userB == request.auth.uid
+        );
+    }
+
+    function isCoupleActive(coupleId) {
+      return get(/databases/$(database)/documents/couples/$(coupleId)).data.status == 'active';
+    }
+
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().coupleId == ''
+        && incoming().partnerUid == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().pairCode == existing().pairCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            existing().coupleId == ''
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'nickname', 'role', 'activityPath', 'favoriteFood', 'favoriteDrink',
+              'personality', 'jealousyLevel', 'possessiveLevel', 'noOppositeSexFriends',
+              'protectiveLevel', 'coupleId', 'partnerUid', 'personalMoney',
+              'totalEarned', 'vehicleTier', 'updatedAt'
+            ])
+          )
+          ||
+          (
+            existing().coupleId != ''
+            && incoming().coupleId == existing().coupleId
+            && incoming().partnerUid == existing().partnerUid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'nickname', 'activityPath', 'favoriteFood', 'favoriteDrink',
+              'personality', 'jealousyLevel', 'possessiveLevel', 'noOppositeSexFriends',
+              'protectiveLevel', 'personalMoney', 'totalEarned', 'vehicleTier', 'updatedAt'
+            ])
+          )
+          ||
+          (
+            existing().coupleId != ''
+            && incoming().coupleId == ''
+            && incoming().partnerUid == ''
+            && exists(/databases/$(database)/documents/couples/$(existing().coupleId))
+            && get(/databases/$(database)/documents/couples/$(existing().coupleId)).data.status == 'broken'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['coupleId', 'partnerUid', 'updatedAt'])
+          )
+        );
+    }
+
+    match /pairCodes/{code} {
+      allow get: if isVerified() && isValidPairCode(code);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidPairCode(code)
+        && isValidPairCodeDoc(incoming(), code)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().isPaired == false
+        && incoming().coupleId == ''
+        && incoming().partnerUid == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidPairCode(code)
+        && isValidPairCodeDoc(incoming(), code)
+        && incoming().code == existing().code
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            existing().ownerUid == request.auth.uid
+            && existing().isPaired == false
+            && incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'role', 'updatedAt'])
+          )
+          ||
+          (
+            existing().ownerUid == request.auth.uid
+            && existing().isPaired == false
+            && incoming().isPaired == true
+            && isValidId(incoming().partnerUid)
+            && incoming().partnerUid != request.auth.uid
+            && isValidId(incoming().coupleId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['isPaired', 'coupleId', 'partnerUid', 'updatedAt'])
+          )
+          ||
+          (
+            existing().isPaired == false
+            && incoming().isPaired == true
+            && incoming().partnerUid == request.auth.uid
+            && incoming().ownerUid != request.auth.uid
+            && isValidId(incoming().coupleId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['isPaired', 'coupleId', 'partnerUid', 'updatedAt'])
+          )
+          ||
+          (
+            existing().isPaired == true
+            && (existing().ownerUid == request.auth.uid || existing().partnerUid == request.auth.uid)
+            && incoming().isPaired == false
+            && incoming().coupleId == ''
+            && incoming().partnerUid == ''
+            && exists(/databases/$(database)/documents/couples/$(existing().coupleId))
+            && get(/databases/$(database)/documents/couples/$(existing().coupleId)).data.status == 'broken'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['isPaired', 'coupleId', 'partnerUid', 'updatedAt'])
+          )
+        );
+    }
+
+    match /couples/{coupleId} {
+      allow get: if isVerified()
+        && isValidId(coupleId)
+        && (existing().userA == request.auth.uid || existing().userB == request.auth.uid);
+      allow list: if isVerified()
+        && (resource.data.userA == request.auth.uid || resource.data.userB == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(coupleId)
+        && isValidCoupleRoom(incoming())
+        && (incoming().userA == request.auth.uid || incoming().userB == request.auth.uid)
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(coupleId)
+        && isValidCoupleRoom(incoming())
+        && existing().status == 'active'
+        && (existing().userA == request.auth.uid || existing().userB == request.auth.uid)
+        && incoming().userA == existing().userA
+        && incoming().userB == existing().userB
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'romanticLevel', 'communicationLevel', 'sharedSavings',
+          'housingTier', 'livingTogether', 'timePriority', 'dayCount', 'gameHour', 'updatedAt'
+        ]);
+
+      match /members/{memberUid} {
+        allow get: if isCoupleMember(coupleId) && isValidId(memberUid);
+        allow list: if isCoupleMember(coupleId);
+        allow create: if isCoupleMember(coupleId)
+          && isCoupleActive(coupleId)
+          && isValidId(memberUid)
+          && isValidMemberState(incoming(), memberUid)
+          && incoming().updatedAt == request.time;
+        allow update: if isCoupleMember(coupleId)
+          && isCoupleActive(coupleId)
+          && isValidId(memberUid)
+          && isValidMemberState(incoming(), memberUid)
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && (
+            (
+              memberUid == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'nickname', 'activityPath', 'favoriteFood', 'favoriteDrink',
+                'personality', 'jealousyLevel', 'possessiveLevel', 'noOppositeSexFriends',
+                'protectiveLevel', 'vehicleTier', 'personalMoney', 'energy', 'mood',
+                'location', 'activityLabel', 'isNgambek', 'ngambekReason', 'forgotItem', 'updatedAt'
+              ])
+            )
+            ||
+            (
+              memberUid != request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'personalMoney', 'energy', 'mood', 'isNgambek', 'ngambekReason', 'forgotItem', 'updatedAt'
+              ])
+            )
+          );
+      }
+
+      match /messages/{messageId} {
+        allow get: if isCoupleMember(coupleId) && isValidId(messageId);
+        allow list: if isCoupleMember(coupleId);
+        allow create: if isCoupleMember(coupleId)
+          && isCoupleActive(coupleId)
+          && isValidId(messageId)
+          && isValidMessage(incoming())
+          && incoming().createdAt == request.time;
+      }
+
+      match /events/{eventId} {
+        allow get: if isCoupleMember(coupleId) && isValidId(eventId);
+        allow list: if isCoupleMember(coupleId);
+        allow create: if isCoupleMember(coupleId)
+          && isCoupleActive(coupleId)
+          && isValidId(eventId)
+          && isValidEvent(incoming())
+          && incoming().fromUid == request.auth.uid
+          && incoming().status == 'pending'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isCoupleMember(coupleId)
+          && isCoupleActive(coupleId)
+          && isValidId(eventId)
+          && isValidEvent(incoming())
+          && existing().status == 'pending'
+          && (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid)
+          && incoming().fromUid == existing().fromUid
+          && incoming().toUid == existing().toUid
+          && incoming().type == existing().type
+          && incoming().amount == existing().amount
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      }
+    }
+  }
+}
