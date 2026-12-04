@@ -358,11 +358,11 @@ export function HudOverlay({
 
           {/* Panel Pilihan Tujuan Saat Motoran Date ("Mau kemana nih?") */}
           {driving.active && driving.together && !driving.dateChoiceMade && (
-            <div className="pointer-events-auto clay-card w-[164px] rounded-2xl bg-[#2D231E]/90 p-2 text-white sm:w-[178px]">
-              <div className="mb-1.5 text-center text-[10px] font-bold text-[#F7B6C4]">
+            <div className="pointer-events-auto clay-card w-[172px] rounded-2xl p-2.5 sm:w-[190px]">
+              <div className="mb-2 text-center text-[11px] font-extrabold text-[#1F2937]">
                 Pilih Destinasi Date:
               </div>
-              <div className="flex flex-col gap-1">
+              <div className="flex flex-col gap-1.5">
                 {DATE_DESTINATION_OPTIONS.map((opt) => (
                   <button
                     key={opt.id}
@@ -371,7 +371,7 @@ export function HudOverlay({
                       soundEngine.playPop();
                       onSelectDateDestination(opt);
                     }}
-                    className="rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#E98A9F] hover:text-[#2D231E]"
+                    className="rounded-xl border-2 border-[#2D231E] bg-[#F4EFE6] px-3 py-1.5 text-center text-xs font-extrabold text-[#1F2937] shadow-[0_2px_0_#2D231E] transition-colors hover:border-[#D95C78] hover:bg-[#FCE2E8] active:bg-[#F7B6C4]"
                   >
                     {opt.label}
                   </button>
@@ -381,8 +381,8 @@ export function HudOverlay({
           )}
 
           {/* Prompt Harian / Request Pasangan */}
-          {activePrompt && (
-            <div className="pointer-events-auto clay-card w-[210px] rounded-2xl bg-[#FFFDF8] p-2.5">
+          {!driving.active && activePrompt && (
+            <div className="pointer-events-auto clay-card w-[210px] rounded-2xl p-2.5">
               <div className="text-[11px] font-bold text-[#E85D4A]">{activePrompt.title}</div>
               <p className="mt-0.5 text-[10px] leading-snug text-[#2D231E]">
                 {activePrompt.detail}
@@ -477,10 +477,11 @@ export function HudOverlay({
             </div>
           )}
 
-          {pendingEvents.slice(0, 1).map((ev) => (
+          {!driving.active &&
+            pendingEvents.slice(0, 1).map((ev) => (
             <div
               key={ev.id}
-              className="pointer-events-auto clay-card w-[210px] rounded-2xl bg-[#FFFDF8] p-2.5"
+              className="pointer-events-auto clay-card w-[210px] rounded-2xl p-2.5"
             >
               <div className="text-[11px] font-bold text-[#E85D4A]">{ev.title}</div>
               <p className="mt-0.5 text-[10px] leading-snug text-[#2D231E]">{ev.detail}</p>
@@ -507,7 +508,7 @@ export function HudOverlay({
                 </button>
               </div>
             </div>
-          ))}
+            ))}
         </div>
       </div>
 
@@ -595,101 +596,111 @@ export function HudOverlay({
               </div>
             )}
 
-            <div className="flex items-end justify-between gap-2">
-              {/* Kiri: Tombol Belok Kiri / Kanan */}
-              <div className="flex gap-2">
+            <div className="flex items-end justify-between gap-2 sm:gap-3">
+              {/* Kiri Bawah: Tombol Belok Kiri / Kanan */}
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  aria-label="Belok Kiri"
                   onPointerDown={() => onDriveInput({ left: true })}
                   onPointerUp={() => onDriveInput({ left: false })}
                   onPointerLeave={() => onDriveInput({ left: false })}
-                  className="clay-btn flex h-12 w-12 items-center justify-center rounded-full bg-[#2D231E]/85 text-white hover:bg-[#2D231E]"
+                  onPointerCancel={() => onDriveInput({ left: false })}
+                  className="clay-btn flex h-13 w-13 touch-none select-none items-center justify-center rounded-full bg-[#2D231E] text-white hover:bg-[#42352E] sm:h-14 sm:w-14"
                 >
-                  <ArrowLeft className="h-5 w-5" />
+                  <ArrowLeft className="h-6 w-6" />
                 </button>
                 <button
                   type="button"
+                  aria-label="Belok Kanan"
                   onPointerDown={() => onDriveInput({ right: true })}
                   onPointerUp={() => onDriveInput({ right: false })}
                   onPointerLeave={() => onDriveInput({ right: false })}
-                  className="clay-btn flex h-12 w-12 items-center justify-center rounded-full bg-[#2D231E]/85 text-white hover:bg-[#2D231E]"
+                  onPointerCancel={() => onDriveInput({ right: false })}
+                  className="clay-btn flex h-13 w-13 touch-none select-none items-center justify-center rounded-full bg-[#2D231E] text-white hover:bg-[#42352E] sm:h-14 sm:w-14"
                 >
-                  <ArrowRight className="h-5 w-5" />
+                  <ArrowRight className="h-6 w-6" />
                 </button>
               </div>
 
-              {/* Tengah: Progress Rute + Rem / Gas / Klakson */}
-              <div className="clay-card flex-1 rounded-2xl px-3 py-2">
-                <div className="mb-1 flex items-center justify-between text-[10px] font-bold">
-                  <span className="truncate">
-                    {driving.destinationLabel}
-                    {driving.together ? ` · Bareng ${partnerName}` : ''}
-                  </span>
-                  <span className="tabular-nums text-[#3D9970]">
-                    {Math.min(100, Math.round(driving.progress))}%
-                  </span>
+              {/* Tengah Bawah: Info Rute Ringkas + Klakson */}
+              <div className="clay-card flex max-w-[230px] flex-1 items-center gap-2 rounded-2xl px-2.5 py-2 sm:max-w-[280px]">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between text-[10px] font-bold">
+                    <span className="truncate text-[#2D231E]">
+                      {driving.destinationLabel}
+                      {driving.together ? ` · ${partnerName}` : ''}
+                    </span>
+                    <span className="ml-1 tabular-nums text-[#3D9970]">
+                      {Math.min(100, Math.round(driving.progress))}%
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full border border-[#2D231E] bg-[#F6EFE4]">
+                    <div
+                      className="h-full bg-[#3D9970] transition-all duration-150"
+                      style={{ width: `${Math.min(100, driving.progress)}%` }}
+                    />
+                  </div>
                 </div>
-                <div className="mb-2 h-1.5 w-full overflow-hidden rounded-full border border-[#2D231E] bg-[#F6EFE4]">
-                  <div
-                    className="h-full bg-[#3D9970] transition-all duration-150"
-                    style={{ width: `${Math.min(100, driving.progress)}%` }}
-                  />
-                </div>
-                <div className="flex items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onDriveInput({ horn: true })}
-                    className="clay-btn rounded-xl bg-[#E59F24] px-3 py-1.5 text-[11px] font-bold text-[#2D231E]"
-                  >
-                    Tin!
-                  </button>
-                  <button
-                    type="button"
-                    onPointerDown={() => onDriveInput({ brake: true })}
-                    onPointerUp={() => onDriveInput({ brake: false })}
-                    onPointerLeave={() => onDriveInput({ brake: false })}
-                    className="clay-btn rounded-xl bg-[#FFE7DF] px-3.5 py-1.5 text-[11px] font-bold text-[#A33022]"
-                  >
-                    Rem
-                  </button>
-                  <button
-                    type="button"
-                    onPointerDown={() => onDriveInput({ gas: true })}
-                    onPointerUp={() => onDriveInput({ gas: false })}
-                    onPointerLeave={() => onDriveInput({ gas: false })}
-                    className="clay-btn rounded-xl bg-[#3D9970] px-4 py-1.5 text-[11px] font-bold text-white"
-                  >
-                    Gas
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => onDriveInput({ horn: true })}
+                  className="clay-btn shrink-0 rounded-xl bg-[#E59F24] px-2.5 py-1.5 text-[11px] font-extrabold text-[#2D231E]"
+                >
+                  Tin!
+                </button>
               </div>
 
-              {/* Kanan: Speedometer Bulat */}
-              <div className="relative flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-full border-2 border-[#2D231E] bg-[#1F1B1A] text-white shadow-md">
-                <svg viewBox="0 0 60 60" className="absolute inset-0 h-full w-full -rotate-90">
-                  <circle
-                    cx="30"
-                    cy="30"
-                    r="24"
-                    fill="none"
-                    stroke="rgba(255,255,255,0.16)"
-                    strokeWidth="4"
-                  />
-                  <circle
-                    cx="30"
-                    cy="30"
-                    r="24"
-                    fill="none"
-                    stroke="#F4A6B8"
-                    strokeWidth="4"
-                    strokeDasharray={`${speedRatio * 150.8} 150.8`}
-                    strokeLinecap="round"
-                  />
-                </svg>
-                <span className="tabular-nums text-xs font-extrabold leading-none">
-                  {Math.round(driving.speed)}
-                </span>
-                <span className="text-[8px] text-white/70">km/j</span>
+              {/* Kanan Bawah: Tombol REM & GAS + Speedometer Bulat */}
+              <div className="flex items-end gap-2">
+                <button
+                  type="button"
+                  onPointerDown={() => onDriveInput({ brake: true })}
+                  onPointerUp={() => onDriveInput({ brake: false })}
+                  onPointerLeave={() => onDriveInput({ brake: false })}
+                  onPointerCancel={() => onDriveInput({ brake: false })}
+                  className="clay-btn flex h-12 touch-none select-none items-center justify-center rounded-2xl bg-[#FFE7DF] px-4 text-xs font-extrabold tracking-wide text-[#A33022] hover:bg-[#ffd5c8] sm:h-13 sm:px-5"
+                >
+                  REM
+                </button>
+                <button
+                  type="button"
+                  onPointerDown={() => onDriveInput({ gas: true })}
+                  onPointerUp={() => onDriveInput({ gas: false })}
+                  onPointerLeave={() => onDriveInput({ gas: false })}
+                  onPointerCancel={() => onDriveInput({ gas: false })}
+                  className="clay-btn flex h-12 touch-none select-none items-center justify-center rounded-2xl bg-[#3D9970] px-4 text-xs font-extrabold tracking-wide text-white hover:bg-[#33825f] sm:h-13 sm:px-5"
+                >
+                  GAS
+                </button>
+
+                {/* Speedometer Bulat */}
+                <div className="relative flex h-15 w-15 shrink-0 flex-col items-center justify-center rounded-full border-2 border-[#2D231E] bg-[#1F1B1A] text-white shadow-md sm:h-16 sm:w-16">
+                  <svg viewBox="0 0 60 60" className="absolute inset-0 h-full w-full -rotate-90">
+                    <circle
+                      cx="30"
+                      cy="30"
+                      r="24"
+                      fill="none"
+                      stroke="rgba(255,255,255,0.16)"
+                      strokeWidth="4"
+                    />
+                    <circle
+                      cx="30"
+                      cy="30"
+                      r="24"
+                      fill="none"
+                      stroke="#F4A6B8"
+                      strokeWidth="4"
+                      strokeDasharray={`${speedRatio * 150.8} 150.8`}
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                  <span className="tabular-nums text-xs font-extrabold leading-none">
+                    {Math.round(driving.speed)}
+                  </span>
+                  <span className="text-[8px] text-white/70">km/j</span>
+                </div>
               </div>
             </div>
           </div>
