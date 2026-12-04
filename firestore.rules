@@ -49,6 +49,14 @@ service cloud.firestore {
       return n is number && n >= 0 && n <= 100;
     }
 
+    function isValidHairColor(c) {
+      return c is string && c.size() >= 4 && c.size() <= 16;
+    }
+
+    function isValidAccessory(a) {
+      return a in ['none', 'pita', 'kacamata', 'anting'];
+    }
+
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
           'uid', 'nickname', 'role', 'activityPath', 'favoriteFood', 'favoriteDrink',
@@ -58,7 +66,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'nickname', 'role', 'activityPath', 'favoriteFood', 'favoriteDrink',
-          'personality', 'jealousyLevel', 'possessiveLevel', 'noOppositeSexFriends',
+          'personality', 'hairColor', 'accessory', 'jealousyLevel', 'possessiveLevel', 'noOppositeSexFriends',
           'protectiveLevel', 'pairCode', 'coupleId', 'partnerUid', 'personalMoney',
           'totalEarned', 'vehicleTier', 'createdAt', 'updatedAt'
         ])
@@ -69,6 +77,8 @@ service cloud.firestore {
         && data.favoriteFood is string && data.favoriteFood.size() >= 1 && data.favoriteFood.size() <= 40
         && data.favoriteDrink is string && data.favoriteDrink.size() >= 1 && data.favoriteDrink.size() <= 40
         && isValidPersonality(data.personality)
+        && (!('hairColor' in data) || isValidHairColor(data.hairColor))
+        && (!('accessory' in data) || isValidAccessory(data.accessory))
         && isValidPercent(data.jealousyLevel)
         && isValidPercent(data.possessiveLevel)
         && data.noOppositeSexFriends is bool
@@ -137,7 +147,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'nickname', 'role', 'activityPath', 'favoriteFood', 'favoriteDrink',
-          'personality', 'jealousyLevel', 'possessiveLevel', 'noOppositeSexFriends',
+          'personality', 'hairColor', 'accessory', 'jealousyLevel', 'possessiveLevel', 'noOppositeSexFriends',
           'protectiveLevel', 'vehicleTier', 'personalMoney', 'energy', 'mood',
           'location', 'activityLabel', 'isNgambek', 'ngambekReason', 'forgotItem', 'updatedAt'
         ])
@@ -148,6 +158,8 @@ service cloud.firestore {
         && data.favoriteFood is string && data.favoriteFood.size() >= 1 && data.favoriteFood.size() <= 40
         && data.favoriteDrink is string && data.favoriteDrink.size() >= 1 && data.favoriteDrink.size() <= 40
         && isValidPersonality(data.personality)
+        && (!('hairColor' in data) || isValidHairColor(data.hairColor))
+        && (!('accessory' in data) || isValidAccessory(data.accessory))
         && isValidPercent(data.jealousyLevel)
         && isValidPercent(data.possessiveLevel)
         && data.noOppositeSexFriends is bool
@@ -239,7 +251,7 @@ service cloud.firestore {
             existing().coupleId == ''
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'nickname', 'role', 'activityPath', 'favoriteFood', 'favoriteDrink',
-              'personality', 'jealousyLevel', 'possessiveLevel', 'noOppositeSexFriends',
+              'personality', 'hairColor', 'accessory', 'jealousyLevel', 'possessiveLevel', 'noOppositeSexFriends',
               'protectiveLevel', 'coupleId', 'partnerUid', 'personalMoney',
               'totalEarned', 'vehicleTier', 'updatedAt'
             ])
@@ -251,7 +263,7 @@ service cloud.firestore {
             && incoming().partnerUid == existing().partnerUid
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'nickname', 'activityPath', 'favoriteFood', 'favoriteDrink',
-              'personality', 'jealousyLevel', 'possessiveLevel', 'noOppositeSexFriends',
+              'personality', 'hairColor', 'accessory', 'jealousyLevel', 'possessiveLevel', 'noOppositeSexFriends',
               'protectiveLevel', 'personalMoney', 'totalEarned', 'vehicleTier', 'updatedAt'
             ])
           )
@@ -371,7 +383,7 @@ service cloud.firestore {
               memberUid == request.auth.uid
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'nickname', 'activityPath', 'favoriteFood', 'favoriteDrink',
-                'personality', 'jealousyLevel', 'possessiveLevel', 'noOppositeSexFriends',
+                'personality', 'hairColor', 'accessory', 'jealousyLevel', 'possessiveLevel', 'noOppositeSexFriends',
                 'protectiveLevel', 'vehicleTier', 'personalMoney', 'energy', 'mood',
                 'location', 'activityLabel', 'isNgambek', 'ngambekReason', 'forgotItem', 'updatedAt'
               ])

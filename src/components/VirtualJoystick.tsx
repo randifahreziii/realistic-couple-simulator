@@ -8,7 +8,7 @@ export function VirtualJoystick({ onMove }: VirtualJoystickProps) {
   const baseRef = useRef<HTMLDivElement>(null);
   const [knob, setKnob] = useState({ x: 0, y: 0 });
   const activePointerRef = useRef<number | null>(null);
-  const maxRadius = 36;
+  const maxRadius = 28;
 
   const updateFromClient = (clientX: number, clientY: number) => {
     const el = baseRef.current;
@@ -24,7 +24,6 @@ export function VirtualJoystick({ onMove }: VirtualJoystickProps) {
       dy = (dy / dist) * maxRadius;
     }
     setKnob({ x: dx, y: dy });
-    // Screen up (dy < 0) means forward (+y in world joystick input)
     onMove(dx / maxRadius, -dy / maxRadius);
   };
 
@@ -55,19 +54,16 @@ export function VirtualJoystick({ onMove }: VirtualJoystickProps) {
           reset();
         }}
         onPointerCancel={reset}
-        className="relative flex h-24 w-24 touch-none items-center justify-center rounded-full border-2 border-[#2D231E] bg-[#FFFBF4]/85 shadow-[0_4px_0_#2D231E]"
+        className="relative flex h-20 w-20 touch-none items-center justify-center rounded-full border-2 border-[#2D231E] bg-[#FFFBF4]/85 shadow-[0_3px_0_#2D231E]"
       >
-        <div className="pointer-events-none absolute h-14 w-14 rounded-full border border-dashed border-[#2D231E]/25" />
+        <div className="pointer-events-none absolute h-11 w-11 rounded-full border border-dashed border-[#2D231E]/25" />
         <div
           style={{
             transform: `translate(${knob.x}px, ${knob.y}px)`,
           }}
-          className="pointer-events-none h-10 w-10 rounded-full border-2 border-[#2D231E] bg-[#E85D4A] shadow-[0_2px_0_#2D231E]"
+          className="pointer-events-none h-8 w-8 rounded-full border-2 border-[#2D231E] bg-[#E85D4A] shadow-[0_2px_0_#2D231E]"
         />
       </div>
-      <span className="rounded-lg border border-[#2D231E]/40 bg-[#FFFBF4]/90 px-2 py-0.5 text-[10px] font-bold text-[#2D231E]">
-        Gerak (Analog / WASD)
-      </span>
     </div>
   );
 }

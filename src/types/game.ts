@@ -15,6 +15,9 @@ export type SceneLocationId =
   | 'spbu'
   | 'jalan';
 
+export type AccessoryType = 'none' | 'pita' | 'kacamata' | 'anting';
+export type CharacterPose = 'idle' | 'walk' | 'pilates' | 'sit' | 'sleep';
+
 export type TimePriority = 'pasangan' | 'seimbang';
 
 export interface CharacterConfig {
@@ -24,6 +27,8 @@ export interface CharacterConfig {
   favoriteFood: string;
   favoriteDrink: string;
   personality: PersonalityType;
+  hairColor: string;
+  accessory: AccessoryType;
   jealousyLevel: number;
   possessiveLevel: number;
   noOppositeSexFriends: boolean;
@@ -107,6 +112,7 @@ export interface DrivingSession {
   pitStopResolved: boolean;
   together: boolean;
   dialogueIndex: number;
+  dateChoiceMade?: boolean;
 }
 
 export interface ThoughtBubble {
@@ -275,6 +281,196 @@ export interface NearbyInteractable {
   label: string;
   actionText: string;
 }
+
+export interface FurnitureBumpEvent {
+  id: string;
+  objectId: string;
+  objectLabel: string;
+  reportText: string;
+}
+
+export interface HairColorOption {
+  id: string;
+  label: string;
+  hex: string;
+}
+
+export const HAIR_COLOR_PALETTE: HairColorOption[] = [
+  { id: 'espresso', label: 'Cokelat Tua', hex: '#2D201B' },
+  { id: 'chestnut', label: 'Chestnut', hex: '#5C3A2B' },
+  { id: 'caramel', label: 'Karamel', hex: '#8F5D40' },
+  { id: 'milktea', label: 'Milk Tea', hex: '#C69972' },
+  { id: 'honey', label: 'Blonde Hangat', hex: '#DFBE92' },
+  { id: 'sakura', label: 'Pink Pastel', hex: '#D88FA6' },
+  { id: 'ash', label: 'Abu Lembut', hex: '#8A939E' },
+];
+
+export const ACCESSORY_OPTIONS: { id: AccessoryType; label: string }[] = [
+  { id: 'none', label: 'Polos' },
+  { id: 'pita', label: 'Pita Rambut' },
+  { id: 'kacamata', label: 'Kacamata' },
+  { id: 'anting', label: 'Anting' },
+];
+
+export interface ViralSpot {
+  id: string;
+  name: string;
+  targetLoc: Exclude<SceneLocationId, 'jalan' | 'warung'>;
+  subtitle: string;
+  category: string;
+}
+
+export const VIRAL_SPOTS: ViralSpot[] = [
+  {
+    id: 'cloudy_cafe',
+    name: 'Cloudy Dessert Cafe',
+    targetLoc: 'kafe',
+    subtitle: 'lagi hits banget nih~',
+    category: 'Kafe & Dessert',
+  },
+  {
+    id: 'taman_senja',
+    name: 'Taman Piknik Senja',
+    targetLoc: 'taman',
+    subtitle: 'estetik buat foto berdua!',
+    category: 'Outdoor Piknik',
+  },
+  {
+    id: 'gelato_kemang',
+    name: 'Gelato Alley Kemang',
+    targetLoc: 'kafe',
+    subtitle: 'es krimnya lagi fyp terus~',
+    category: 'Kuliner Hits',
+  },
+  {
+    id: 'museum_cahaya',
+    name: 'Museum Cahaya Estetik',
+    targetLoc: 'kantor',
+    subtitle: 'spot fotonya cakep parah!',
+    category: 'Museum & Seni',
+  },
+  {
+    id: 'rooftop_senja',
+    name: 'Rooftop Kopi Senja',
+    targetLoc: 'kafe',
+    subtitle: 'view city light-nya juara sih~',
+    category: 'Kopi & Sunset',
+  },
+  {
+    id: 'dimsum_mentai',
+    name: 'Dimsum Mentai Viral',
+    targetLoc: 'kafe',
+    subtitle: 'antriannya rame banget tapi worth it!',
+    category: 'Street Kuliner',
+  },
+  {
+    id: 'taman_lampion',
+    name: 'Taman Lampion Malam',
+    targetLoc: 'taman',
+    subtitle: 'romantis banget buat jalan santai~',
+    category: 'Taman Wisata',
+  },
+];
+
+export interface DateDestinationOption {
+  id: 'ngopi' | 'bioskop' | 'makan' | 'taman' | 'museum' | 'viral';
+  label: string;
+  sceneLoc: SceneLocationId;
+  spotTitle: string;
+}
+
+export const DATE_DESTINATION_OPTIONS: DateDestinationOption[] = [
+  { id: 'ngopi', label: 'Ngopi', sceneLoc: 'kafe', spotTitle: 'Kafe Ngopi Estetik' },
+  { id: 'bioskop', label: 'Bioskop', sceneLoc: 'kafe', spotTitle: 'Bioskop Mall' },
+  { id: 'makan', label: 'Makan', sceneLoc: 'kafe', spotTitle: 'Resto Makan Berdua' },
+  { id: 'taman', label: 'Taman', sceneLoc: 'taman', spotTitle: 'Taman Kota' },
+  { id: 'museum', label: 'Museum', sceneLoc: 'kantor', spotTitle: 'Museum Seni' },
+  { id: 'viral', label: 'Tempat Viral', sceneLoc: 'kafe', spotTitle: 'Tempat Viral Hits' },
+];
+
+export interface GoFoodRestaurantItem {
+  id: string;
+  name: string;
+  rating: string;
+  reviews: string;
+  eta: string;
+  price: number;
+  kind: 'makanan' | 'minuman';
+  accentColor: string;
+}
+
+export const GOFOOD_RESTAURANTS: GoFoodRestaurantItem[] = [
+  {
+    id: 'nasgor_mafia',
+    name: 'Nasi Goreng Mafia',
+    rating: '4.8',
+    reviews: '10rb+',
+    eta: '30 min',
+    price: 36000,
+    kind: 'makanan',
+    accentColor: '#E85D4A',
+  },
+  {
+    id: 'nasgor_gila',
+    name: 'Nasi Goreng Gila',
+    rating: '4.7',
+    reviews: '5rb+',
+    eta: '28 min',
+    price: 34000,
+    kind: 'makanan',
+    accentColor: '#E59F24',
+  },
+  {
+    id: 'nasgor_spesial',
+    name: 'Nasi Goreng Spesial',
+    rating: '4.6',
+    reviews: '2rb+',
+    eta: '25 min',
+    price: 32000,
+    kind: 'makanan',
+    accentColor: '#D97736',
+  },
+  {
+    id: 'seblak_jeletet',
+    name: 'Seblak Jeletet Murni',
+    rating: '4.8',
+    reviews: '8rb+',
+    eta: '24 min',
+    price: 29000,
+    kind: 'makanan',
+    accentColor: '#D95C78',
+  },
+  {
+    id: 'matcha_bar',
+    name: 'Cloudy Matcha & Boba',
+    rating: '4.9',
+    reviews: '6rb+',
+    eta: '18 min',
+    price: 26000,
+    kind: 'minuman',
+    accentColor: '#3D9970',
+  },
+  {
+    id: 'kopi_kenangan',
+    name: 'Kopi Susu Mantan',
+    rating: '4.7',
+    reviews: '12rb+',
+    eta: '15 min',
+    price: 24000,
+    kind: 'minuman',
+    accentColor: '#7A4E36',
+  },
+  {
+    id: 'martabak_hits',
+    name: 'Martabak Pecenongan 78',
+    rating: '4.9',
+    reviews: '9rb+',
+    eta: '32 min',
+    price: 45000,
+    kind: 'makanan',
+    accentColor: '#C98422',
+  },
+];
 
 export interface CityMapLocation {
   id: Exclude<SceneLocationId, 'jalan' | 'warung'>;

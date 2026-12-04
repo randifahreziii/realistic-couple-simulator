@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
+  CharacterPose,
   DrivingSession,
   GraphicsQuality,
   HousingTier,
@@ -11,11 +12,11 @@ import {
   VehicleTier,
 } from '../types/game';
 import {
-  ChibiRig,
-  animateChibiWalk,
-  createChibiCharacter,
-  updateChibiStyle,
-} from './chibiCharacter';
+  HumanRig,
+  animateHumanCharacter,
+  createHumanCharacter,
+  updateHumanStyle,
+} from './humanCharacter';
 
 const GRAPHICS_STORAGE_KEY = 'rcs_graphics_quality_v1';
 
@@ -46,6 +47,7 @@ export interface ClaySceneRenderState {
   player: MemberState;
   partner: MemberState | null;
   partnerTogetherHere: boolean;
+  pose: CharacterPose;
   driving: DrivingSession;
   quality: GraphicsQuality;
 }
@@ -58,6 +60,21 @@ interface HotspotPoint {
   z: number;
   radius: number;
   ring?: THREE.Mesh;
+}
+
+interface FurnitureCollider {
+  id: string;
+  label: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export interface SceneCallbacks {
+  onProximityChange?: (nearby: NearbyInteractable | null) => void;
+  onFurnitureBump?: (hit: { id: string; label: string }) => void;
+  onCancelPose?: () => void;
 }
 
 const _camPos = new THREE.Vector3();
@@ -142,6 +159,30 @@ function createPottedPlant(scale = 1): THREE.Group {
 
   g.scale.setScalar(scale);
   return g;
+}
+
+function createZzzSprite(text: string): THREE.Sprite {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 64, 64);
+    ctx.font = 'bold 42px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = '#6E5D53';
+    ctx.lineWidth = 6;
+    ctx.strokeText(text, 32, 34);
+    ctx.fillText(text, 32, 34);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(0.38, 0.38, 0.38);
+  return sprite;
 }
 
 function createVehicleModel(tier: VehicleTier): {
@@ -302,13 +343,15 @@ export class ClayWorldScene {
   private roomGroup = new THREE.Group();
   private drivingGroup = new THREE.Group();
   private actorsGroup = new THREE.Group();
+  private sleepZzzGroup = new THREE.Group();
+  private zzzSprites: THREE.Sprite[] = [];
 
-  private playerRig: ChibiRig;
-  private playerRigRole: RoleType = 'cowok';
-  private partnerRig: ChibiRig;
-  private partnerRigRole: RoleType = 'cewek';
-  private companionRig: ChibiRig;
-  private companionRigRole: RoleType = 'cewek';
+  private playerRig: HumanRig;
+  private playerRigKey = '';
+  private partnerRig: HumanRig;
+  private partnerRigKey = '';
+  private companionRig: HumanRig;
+  private companionRigKey = '';
 
   private activeVehicle: {
     tier: VehicleTier;
@@ -319,36 +362,46 @@ export class ClayWorldScene {
 
   private roadLines: THREE.Mesh[] = [];
   private roadsideProps: THREE.Group[] = [];
-  private npcVehicles: { group: THREE.Group; laneX: number; speed: number; z: number }[] = [];
+  private npcVehicles: {
+    group: THREE.Group;
+    laneX: number;
+    speed: number;
+    z: number;
+    kind: 'car' | 'moto' | 'ped';
+  }[] = [];
   private streetLamps: THREE.PointLight[] = [];
 
   private currentLocationKey = '';
   private currentHousingKey = '';
   private latestState: ClaySceneRenderState | null = null;
+  private lastPose: CharacterPose = 'idle';
 
-  // Free-Roam player transform & spatial hotspots
-  private moveInput = { x: 0, y: 0 }; // x: right/left (-1..1), y: forward/back (-1..1)
-  private playerPos = new THREE.Vector2(0, 1.3);
+  // Free-Roam player transform, colliders & hotspots
+  private moveInput = { x: 0, y: 0 };
+  private playerPos = new THREE.Vector2(0.1, 1.85);
   private playerYaw = Math.PI;
   private hotspots: HotspotPoint[] = [];
+  private colliders: FurnitureCollider[] = [];
   private lastNearbyId: string | null = null;
-  private onProximityChange?: (nearby: NearbyInteractable | null) => void;
+  private lastBumpAt = 0;
+  private lastBumpedId = '';
+  private callbacks: SceneCallbacks;
 
   private clock = new THREE.Clock();
   private frameId = 0;
   private disposed = false;
-  private camAngleOffset = 0;
+  private camAngleOffset = 0.28;
   private pointerDown = false;
   private lastPointerX = 0;
 
   constructor(
     container: HTMLElement,
     initialQuality: GraphicsQuality,
-    onProximityChange?: (nearby: NearbyInteractable | null) => void,
+    callbacks: SceneCallbacks = {},
   ) {
     this.container = container;
     this.quality = initialQuality;
-    this.onProximityChange = onProximityChange;
+    this.callbacks = callbacks;
     this.isSoftwareGl = detectSoftwareGl();
 
     const width = container.clientWidth || window.innerWidth;
@@ -366,14 +419,14 @@ export class ClayWorldScene {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xeef5fa);
-    this.scene.fog = new THREE.FogExp2(0xeef5fa, 0.015);
+    this.scene.fog = new THREE.FogExp2(0xeef5fa, 0.014);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 180);
-    this.camera.position.set(0, 4.2, 6.8);
+    this.camera = new THREE.PerspectiveCamera(46, width / height, 0.1, 180);
+    this.camera.position.set(1.5, 5.2, 8.8);
 
     this.hemiLight = new THREE.HemisphereLight(0xfff4e8, 0xa88f7a, 0.92);
     this.scene.add(this.hemiLight);
@@ -383,7 +436,7 @@ export class ClayWorldScene {
     this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 1;
     this.sunLight.shadow.camera.far = 45;
-    const d = 13;
+    const d = 14;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -392,21 +445,34 @@ export class ClayWorldScene {
     this.sunLight.shadow.normalBias = 0.02;
     this.scene.add(this.sunLight);
 
-    this.rimLight = new THREE.DirectionalLight(0xcce4ff, 0.38);
+    this.rimLight = new THREE.DirectionalLight(0xcce4ff, 0.36);
     this.rimLight.position.set(-8, 6, -8);
     this.scene.add(this.rimLight);
 
-    this.indoorPointLight = new THREE.PointLight(0xffdca8, 0.75, 16, 1.4);
-    this.indoorPointLight.position.set(0, 3.6, 0);
+    this.indoorPointLight = new THREE.PointLight(0xffdca8, 0.78, 18, 1.4);
+    this.indoorPointLight.position.set(0, 3.8, 0);
     this.scene.add(this.indoorPointLight);
 
     this.scene.add(this.roomGroup);
     this.scene.add(this.drivingGroup);
     this.scene.add(this.actorsGroup);
 
-    this.playerRig = createChibiCharacter('cowok', 'bucin');
-    this.partnerRig = createChibiCharacter('cewek', 'ceria');
-    this.companionRig = createChibiCharacter('cewek', 'kalem');
+    // Floating Zzz group for sleeping on bed
+    ['Z', 'z', 'z'].forEach((ch, idx) => {
+      const sp = createZzzSprite(ch);
+      sp.position.set(-3.1 + idx * 0.22, 1.25 + idx * 0.25, -2.85);
+      this.sleepZzzGroup.add(sp);
+      this.zzzSprites.push(sp);
+    });
+    this.sleepZzzGroup.visible = false;
+    this.scene.add(this.sleepZzzGroup);
+
+    this.playerRig = createHumanCharacter('cowok', 'bucin');
+    this.playerRigKey = 'cowok_bucin';
+    this.partnerRig = createHumanCharacter('cewek', 'ceria');
+    this.partnerRigKey = 'cewek_ceria';
+    this.companionRig = createHumanCharacter('cewek', 'kalem');
+    this.companionRigKey = 'cewek_kalem';
     this.actorsGroup.add(this.playerRig.root);
     this.actorsGroup.add(this.partnerRig.root);
     this.actorsGroup.add(this.companionRig.root);
@@ -432,10 +498,6 @@ export class ClayWorldScene {
     this.moveInput.y = THREE.MathUtils.clamp(y, -1, 1);
   }
 
-  public setProximityCallback(cb: (nearby: NearbyInteractable | null) => void) {
-    this.onProximityChange = cb;
-  }
-
   private onContextLost = (e: Event) => {
     e.preventDefault();
   };
@@ -449,7 +511,7 @@ export class ClayWorldScene {
     if (!this.pointerDown) return;
     const dx = e.clientX - this.lastPointerX;
     this.lastPointerX = e.clientX;
-    this.camAngleOffset = THREE.MathUtils.clamp(this.camAngleOffset - dx * 0.006, -1.35, 1.35);
+    this.camAngleOffset = THREE.MathUtils.clamp(this.camAngleOffset - dx * 0.0055, -1.4, 1.4);
   };
 
   private onPointerUp = () => {
@@ -505,19 +567,35 @@ export class ClayWorldScene {
     });
   }
 
-  private ensureRigRoles(state: ClaySceneRenderState) {
-    if (state.player.role !== this.playerRigRole) {
+  private ensureRigs(state: ClaySceneRenderState) {
+    const pKey = `${state.player.role}_${state.player.personality}`;
+    if (pKey !== this.playerRigKey) {
       this.actorsGroup.remove(this.playerRig.root);
-      this.playerRig = createChibiCharacter(state.player.role, state.player.personality);
-      this.playerRigRole = state.player.role;
+      this.playerRig = createHumanCharacter(
+        state.player.role,
+        state.player.personality,
+        state.player.hairColor || '#2D201B',
+        state.player.accessory || 'none',
+      );
+      this.playerRigKey = pKey;
       this.actorsGroup.add(this.playerRig.root);
     }
-    if (state.partner && state.partner.role !== this.partnerRigRole) {
-      this.actorsGroup.remove(this.partnerRig.root);
-      this.partnerRig = createChibiCharacter(state.partner.role, state.partner.personality);
-      this.partnerRigRole = state.partner.role;
-      this.actorsGroup.add(this.partnerRig.root);
+
+    if (state.partner) {
+      const ptKey = `${state.partner.role}_${state.partner.personality}`;
+      if (ptKey !== this.partnerRigKey) {
+        this.actorsGroup.remove(this.partnerRig.root);
+        this.partnerRig = createHumanCharacter(
+          state.partner.role,
+          state.partner.personality,
+          state.partner.hairColor || '#5C3A2B',
+          state.partner.accessory || 'none',
+        );
+        this.partnerRigKey = ptKey;
+        this.actorsGroup.add(this.partnerRig.root);
+      }
     }
+
     const desiredCompRole: RoleType =
       state.player.companionType === 'driver'
         ? 'cowok'
@@ -526,10 +604,11 @@ export class ClayWorldScene {
           : state.player.role === 'cowok'
             ? 'cewek'
             : 'cowok';
-    if (desiredCompRole !== this.companionRigRole) {
+    const compKey = `${desiredCompRole}_ceria`;
+    if (compKey !== this.companionRigKey) {
       this.actorsGroup.remove(this.companionRig.root);
-      this.companionRig = createChibiCharacter(desiredCompRole, 'ceria');
-      this.companionRigRole = desiredCompRole;
+      this.companionRig = createHumanCharacter(desiredCompRole, 'ceria', '#2D201B', 'none');
+      this.companionRigKey = compKey;
       this.actorsGroup.add(this.companionRig.root);
     }
   }
@@ -539,7 +618,17 @@ export class ClayWorldScene {
     if (state.quality !== this.quality) {
       this.applyQuality(state.quality);
     }
-    this.ensureRigRoles(state);
+    this.ensureRigs(state);
+
+    // If standing up from sit/sleep, gently offset beside furniture so character doesn't get stuck inside collider
+    if (this.lastPose === 'sit' && state.pose !== 'sit') {
+      this.playerPos.set(0.2, 1.02);
+      this.playerYaw = 0;
+    } else if (this.lastPose === 'sleep' && state.pose !== 'sleep') {
+      this.playerPos.set(-1.5, -1.6);
+      this.playerYaw = Math.PI / 2;
+    }
+    this.lastPose = state.pose;
 
     const effectiveLoc = state.driving.active ? 'jalan' : state.location;
     if (
@@ -548,9 +637,9 @@ export class ClayWorldScene {
     ) {
       this.currentLocationKey = effectiveLoc;
       this.currentHousingKey = state.housingTier;
-      this.playerPos.set(0, 1.45);
+      this.playerPos.set(0.1, 2.05);
       this.lastNearbyId = null;
-      this.onProximityChange?.(null);
+      this.callbacks.onProximityChange?.(null);
       this.rebuildLocationProps(effectiveLoc, state.housingTier);
     }
 
@@ -569,14 +658,14 @@ export class ClayWorldScene {
     actionText: string,
     x: number,
     z: number,
-    radius = 1.45,
+    radius = 1.55,
   ) {
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.45, 0.58, 24),
+      new THREE.RingGeometry(0.38, 0.5, 24),
       new THREE.MeshBasicMaterial({
         color: 0xe85d4a,
         transparent: true,
-        opacity: 0.55,
+        opacity: 0.5,
         side: THREE.DoubleSide,
         depthWrite: false,
       }),
@@ -588,9 +677,28 @@ export class ClayWorldScene {
     this.hotspots.push({ id, label, actionText, x, z, radius, ring });
   }
 
+  private addCollider(
+    id: string,
+    label: string,
+    centerX: number,
+    centerZ: number,
+    width: number,
+    depth: number,
+  ) {
+    this.colliders.push({
+      id,
+      label,
+      minX: centerX - width / 2,
+      maxX: centerX + width / 2,
+      minZ: centerZ - depth / 2,
+      maxZ: centerZ + depth / 2,
+    });
+  }
+
   private rebuildLocationProps(loc: SceneLocationId, housing: HousingTier) {
     this.clearGroup(this.roomGroup);
     this.hotspots = [];
+    this.colliders = [];
     this.drivingGroup.visible = loc === 'jalan';
     this.roomGroup.visible = loc !== 'jalan';
 
@@ -611,7 +719,6 @@ export class ClayWorldScene {
       floor.receiveShadow = true;
       this.roomGroup.add(floor);
     } else {
-      // Warm wooden/pastel tiled indoor floor (10m x 8.4m)
       const floorColor =
         loc === 'pilates'
           ? 0xf4e8de
@@ -628,7 +735,7 @@ export class ClayWorldScene {
                     : 0xdcc0a0;
 
       const floor = new THREE.Mesh(
-        new THREE.BoxGeometry(10.2, 0.25, 8.6),
+        new THREE.BoxGeometry(11.4, 0.25, 9.6),
         new THREE.MeshStandardMaterial({ color: floorColor, roughness: 0.78 }),
       );
       floor.position.set(0, -0.125, 0.2);
@@ -649,28 +756,24 @@ export class ClayWorldScene {
                   : 0xf9efe2;
       const wallMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.85 });
 
-      // Back wall
-      const backWall = new THREE.Mesh(new THREE.BoxGeometry(10.2, 4.6, 0.3), wallMat);
-      backWall.position.set(0, 2.3, -4.0);
+      const backWall = new THREE.Mesh(new THREE.BoxGeometry(11.4, 4.6, 0.3), wallMat);
+      backWall.position.set(0, 2.3, -4.45);
       backWall.receiveShadow = true;
       this.roomGroup.add(backWall);
 
-      // Left wall
-      const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.3, 4.6, 8.6), wallMat);
-      leftWall.position.set(-5.0, 2.3, 0.2);
+      const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.3, 4.6, 9.6), wallMat);
+      leftWall.position.set(-5.6, 2.3, 0.2);
       leftWall.receiveShadow = true;
       this.roomGroup.add(leftWall);
 
-      // Right wall (low wainscoting / clean corner)
-      const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.3, 4.6, 8.6), wallMat);
-      rightWall.position.set(5.0, 2.3, 0.2);
+      const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.3, 4.6, 9.6), wallMat);
+      rightWall.position.set(5.6, 2.3, 0.2);
       rightWall.receiveShadow = true;
       this.roomGroup.add(rightWall);
 
-      // Baseboard trim
       const trimMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.65 });
-      const backTrim = new THREE.Mesh(new THREE.BoxGeometry(10.0, 0.16, 0.08), trimMat);
-      backTrim.position.set(0, 0.08, -3.83);
+      const backTrim = new THREE.Mesh(new THREE.BoxGeometry(11.2, 0.16, 0.08), trimMat);
+      backTrim.position.set(0, 0.08, -4.28);
       this.roomGroup.add(backTrim);
     }
 
@@ -683,12 +786,12 @@ export class ClayWorldScene {
         metalness: 0.7,
       });
 
-      // 1. Sunlit Window with Curtains & Warm Sun Shaft on Back Wall
+      // 1. Sunlit Window with Curtains
       const winFrame = new THREE.Mesh(
         new THREE.BoxGeometry(2.6, 1.9, 0.12),
         new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55 }),
       );
-      winFrame.position.set(-0.2, 2.45, -3.84);
+      winFrame.position.set(-0.2, 2.45, -4.29);
       this.roomGroup.add(winFrame);
 
       const winGlass = new THREE.Mesh(
@@ -700,41 +803,39 @@ export class ClayWorldScene {
           roughness: 0.12,
         }),
       );
-      winGlass.position.set(-0.2, 2.45, -3.82);
+      winGlass.position.set(-0.2, 2.45, -4.27);
       this.roomGroup.add(winGlass);
 
-      // Window curtains
       const curtainMat = new THREE.MeshStandardMaterial({
         color: loc === 'rumah_pasangan' ? 0xf5b5b0 : 0x99c2b2,
         roughness: 0.85,
       });
       [-1.55, 1.15].forEach((cx) => {
         const curtain = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 2.2, 12), curtainMat);
-        curtain.position.set(cx, 2.38, -3.72);
+        curtain.position.set(cx, 2.38, -4.17);
         this.roomGroup.add(curtain);
       });
 
-      // Soft sunlight glow on floor under window
       const sunPatch = new THREE.Mesh(
-        new THREE.PlaneGeometry(2.4, 2.2),
+        new THREE.PlaneGeometry(2.6, 2.4),
         new THREE.MeshBasicMaterial({
           color: 0xfff1c9,
           transparent: true,
-          opacity: 0.26,
+          opacity: 0.24,
           depthWrite: false,
         }),
       );
       sunPatch.rotation.x = -Math.PI / 2;
-      sunPatch.position.set(-0.2, 0.015, -2.1);
+      sunPatch.position.set(-0.2, 0.015, -2.5);
       this.roomGroup.add(sunPatch);
 
       // 2. Wall Art Frames
-      [-2.7, -4.82].forEach((pos, idx) => {
+      [-2.9, -5.42].forEach((pos, idx) => {
         const artFrame = new THREE.Mesh(
           new THREE.BoxGeometry(idx === 0 ? 1.1 : 0.08, 0.85, idx === 0 ? 0.08 : 1.1),
           darkWoodMat,
         );
-        artFrame.position.set(idx === 0 ? pos : -4.82, 2.5, idx === 0 ? -3.84 : -0.6);
+        artFrame.position.set(idx === 0 ? pos : -5.42, 2.5, idx === 0 ? -4.29 : -0.6);
         this.roomGroup.add(artFrame);
 
         const canvas = new THREE.Mesh(
@@ -748,86 +849,73 @@ export class ClayWorldScene {
         this.roomGroup.add(canvas);
       });
 
-      // 3. Cozy Bed (Left-Back) + Hotspot
-      const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.42, 2.7), woodMat);
-      bedFrame.position.set(-3.1, 0.21, -2.2);
+      // 3. Cozy Bed (Left-Back) + Collider + Sleep Hotspot
+      const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.42, 2.6), woodMat);
+      bedFrame.position.set(-3.4, 0.21, -2.55);
       bedFrame.castShadow = true;
       bedFrame.receiveShadow = true;
       this.roomGroup.add(bedFrame);
 
-      const headboard = new THREE.Mesh(new THREE.BoxGeometry(2.35, 1.1, 0.22), woodMat);
-      headboard.position.set(-3.1, 0.72, -3.45);
+      const headboard = new THREE.Mesh(new THREE.BoxGeometry(2.25, 1.15, 0.2), woodMat);
+      headboard.position.set(-3.4, 0.74, -3.76);
       headboard.castShadow = true;
       this.roomGroup.add(headboard);
 
       const mattress = new THREE.Mesh(
-        new THREE.BoxGeometry(2.12, 0.28, 2.48),
+        new THREE.BoxGeometry(2.04, 0.26, 2.4),
         new THREE.MeshStandardMaterial({ color: 0xfffaf3, roughness: 0.85 }),
       );
-      mattress.position.set(-3.1, 0.54, -2.2);
+      mattress.position.set(-3.4, 0.54, -2.55);
       this.roomGroup.add(mattress);
 
       const duvet = new THREE.Mesh(
-        new THREE.BoxGeometry(2.18, 0.3, 1.65),
+        new THREE.BoxGeometry(2.1, 0.28, 1.55),
         new THREE.MeshStandardMaterial({
-          color: loc === 'rumah_pasangan' ? 0xf28482 : 0x5c8ab5,
+          color: loc === 'rumah_pasangan' ? 0xf28482 : 0x6c96bd,
           roughness: 0.88,
         }),
       );
-      duvet.position.set(-3.1, 0.56, -1.72);
+      duvet.position.set(-3.4, 0.58, -2.08);
       duvet.castShadow = true;
       this.roomGroup.add(duvet);
 
-      [-3.55, -2.65].forEach((px) => {
+      [-3.85, -2.95].forEach((px) => {
         const pillow = new THREE.Mesh(
-          new THREE.CapsuleGeometry(0.18, 0.36, 6, 12),
+          new THREE.CapsuleGeometry(0.17, 0.34, 6, 12),
           new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 }),
         );
         pillow.rotation.z = Math.PI / 2;
         pillow.scale.set(0.75, 1, 1);
-        pillow.position.set(px, 0.74, -3.05);
+        pillow.position.set(px, 0.73, -3.35);
         this.roomGroup.add(pillow);
       });
-      this.addHotspot('kasur', 'Kasur Empuk', 'Tidur / Istirahat', -2.1, -1.4, 1.6);
+      this.addCollider('kasur', 'Kasur', -3.4, -2.55, 2.25, 2.65);
+      this.addHotspot('kasur', 'Kasur Empuk', 'Tidur di Kasur', -2.0, -2.2, 1.5);
 
-      // 4. Standing Floor Lamp
-      const lampPole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.16, 1.75, 12), darkWoodMat);
-      lampPole.position.set(-4.35, 0.87, -3.3);
-      this.roomGroup.add(lampPole);
-      const lampShade = new THREE.Mesh(
-        new THREE.ConeGeometry(0.36, 0.44, 16),
-        new THREE.MeshStandardMaterial({
-          color: 0xffe7b8,
-          emissive: 0xffb74d,
-          emissiveIntensity: 0.5,
-        }),
-      );
-      lampShade.position.set(-4.35, 1.85, -3.3);
-      this.roomGroup.add(lampShade);
-
-      // 5. Wardrobe (Lemari Pakaian on Left Wall)
+      // 4. Wardrobe (Lemari) + Collider
       const wardrobe = new THREE.Mesh(
         new THREE.BoxGeometry(0.95, 2.5, 1.85),
         new THREE.MeshStandardMaterial({ color: 0xf4ece1, roughness: 0.65 }),
       );
-      wardrobe.position.set(-4.35, 1.25, 1.35);
+      wardrobe.position.set(-4.95, 1.25, 1.45);
       wardrobe.castShadow = true;
       wardrobe.receiveShadow = true;
       this.roomGroup.add(wardrobe);
       [-0.1, 0.1].forEach((kz) => {
         const knob = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), brassMat);
-        knob.position.set(-3.84, 1.25, 1.35 + kz);
+        knob.position.set(-4.44, 1.25, 1.45 + kz);
         this.roomGroup.add(knob);
       });
+      this.addCollider('lemari', 'Lemari', -4.95, 1.45, 1.0, 1.9);
 
-      // 6. Desk + Open Laptop + Chair + Hotspot
+      // 5. Desk + Laptop + Chair + Collider + Hotspot
       const deskTop = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.1, 0.92), woodMat);
-      deskTop.position.set(1.75, 0.8, -3.25);
+      deskTop.position.set(1.85, 0.8, -3.65);
       deskTop.castShadow = true;
       this.roomGroup.add(deskTop);
       [-0.78, 0.78].forEach((dx) => {
         const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.78, 0.82), darkWoodMat);
-        leg.position.set(1.75 + dx, 0.39, -3.25);
+        leg.position.set(1.85 + dx, 0.39, -3.65);
         this.roomGroup.add(leg);
       });
 
@@ -835,7 +923,7 @@ export class ClayWorldScene {
         new THREE.BoxGeometry(0.55, 0.03, 0.38),
         new THREE.MeshStandardMaterial({ color: 0xd0d5dd, roughness: 0.3, metalness: 0.6 }),
       );
-      laptopBase.position.set(1.7, 0.87, -3.2);
+      laptopBase.position.set(1.8, 0.87, -3.6);
       this.roomGroup.add(laptopBase);
 
       const laptopScreen = new THREE.Mesh(
@@ -846,7 +934,7 @@ export class ClayWorldScene {
           emissiveIntensity: 0.45,
         }),
       );
-      laptopScreen.position.set(1.7, 1.05, -3.38);
+      laptopScreen.position.set(1.8, 1.05, -3.78);
       laptopScreen.rotation.x = -0.18;
       this.roomGroup.add(laptopScreen);
 
@@ -854,82 +942,119 @@ export class ClayWorldScene {
         new THREE.CylinderGeometry(0.28, 0.28, 0.1, 16),
         new THREE.MeshStandardMaterial({ color: 0xe59f24, roughness: 0.7 }),
       );
-      chairSeat.position.set(1.7, 0.48, -2.55);
+      chairSeat.position.set(1.8, 0.48, -2.95);
       this.roomGroup.add(chairSeat);
       const chairStem = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.18, 0.45, 10), darkWoodMat);
-      chairStem.position.set(1.7, 0.24, -2.55);
+      chairStem.position.set(1.8, 0.24, -2.95);
       this.roomGroup.add(chairStem);
 
-      this.addHotspot('meja', 'Meja & Laptop', 'Pakai Laptop (Kerja / Santai)', 1.75, -2.05, 1.45);
+      this.addCollider('meja_kerja', 'Meja Kerja', 1.85, -3.55, 1.9, 1.15);
+      this.addCollider('kursi_kerja', 'Kursi Kerja', 1.8, -2.95, 0.62, 0.62);
+      this.addHotspot('meja', 'Meja & Laptop', 'Pakai Laptop (Kerja / Santai)', 1.85, -2.25, 1.45);
 
-      // 7. Textured Pastel Rug + Plush Sofa + Coffee Table + Hotspot
+      // 6. Rug + Plush Sofa + Coffee Table + Colliders + Sit Hotspot
       const rug = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.95, 1.95, 0.035, 32),
+        new THREE.CylinderGeometry(2.0, 2.0, 0.035, 32),
         new THREE.MeshStandardMaterial({
           color: housing === 'apartemen' ? 0xd98a76 : housing === 'kontrakan' ? 0x8db596 : 0xf2c57c,
           roughness: 0.92,
         }),
       );
-      rug.position.set(0.2, 0.02, 1.15);
+      rug.position.set(-0.6, 0.02, 0.85);
       rug.receiveShadow = true;
       this.roomGroup.add(rug);
 
       const sofaMat = new THREE.MeshStandardMaterial({
-        color: housing === 'apartemen' ? 0x628b99 : 0x7da896,
-        roughness: 0.82,
+        color: housing === 'apartemen' ? 0x628b99 : 0x8bb5a4,
+        roughness: 0.85,
       });
-      const sofaSeat = new THREE.Mesh(new THREE.CapsuleGeometry(0.38, 1.45, 8, 16), sofaMat);
-      sofaSeat.rotation.z = Math.PI / 2;
-      sofaSeat.scale.set(0.95, 1.0, 1.15);
-      sofaSeat.position.set(0.2, 0.34, 0.35);
+      const sofaSeat = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.42, 0.9), sofaMat);
+      sofaSeat.position.set(-0.6, 0.21, 0.12);
       sofaSeat.castShadow = true;
+      sofaSeat.receiveShadow = true;
       this.roomGroup.add(sofaSeat);
 
-      const sofaBack = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.72, 0.28), sofaMat);
-      sofaBack.position.set(0.2, 0.68, -0.05);
+      const sofaBack = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.68, 0.26), sofaMat);
+      sofaBack.position.set(-0.6, 0.64, -0.22);
       sofaBack.castShadow = true;
       this.roomGroup.add(sofaBack);
 
-      const coffeeTable = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, 0.07, 22), woodMat);
-      coffeeTable.position.set(0.2, 0.42, 1.45);
+      [-1.58, 0.38].forEach((ax) => {
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.52, 0.9), sofaMat);
+        arm.position.set(ax, 0.4, 0.12);
+        arm.castShadow = true;
+        this.roomGroup.add(arm);
+      });
+
+      const coffeeTable = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.07, 22), woodMat);
+      coffeeTable.position.set(-0.6, 0.42, 1.38);
       coffeeTable.castShadow = true;
       this.roomGroup.add(coffeeTable);
       const tableLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.22, 0.4, 12), darkWoodMat);
-      tableLeg.position.set(0.2, 0.2, 1.45);
+      tableLeg.position.set(-0.6, 0.2, 1.38);
       this.roomGroup.add(tableLeg);
 
-      this.addHotspot('sofa', 'Sofa Ruang Santai', 'Duduk Santai di Sofa', 0.2, 1.1, 1.5);
+      this.addCollider('sofa', 'Sofa', -0.6, 0.1, 2.2, 0.95);
+      this.addCollider('meja_tamu', 'Meja Tamu', -0.6, 1.38, 1.12, 1.12);
+      this.addHotspot('sofa', 'Sofa Empuk', 'Duduk di Sofa', -0.6, 0.82, 1.35);
+
+      // 7. Dining Table & Chairs (Right Side — like Panel 5!)
+      const diningTop = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.09, 1.15), woodMat);
+      diningTop.position.set(3.25, 0.78, 1.35);
+      diningTop.castShadow = true;
+      this.roomGroup.add(diningTop);
+      [
+        [-0.65, -0.45],
+        [0.65, -0.45],
+        [-0.65, 0.45],
+        [0.65, 0.45],
+      ].forEach(([lx, lz]) => {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.04, 0.76, 8), darkWoodMat);
+        leg.position.set(3.25 + lx, 0.38, 1.35 + lz);
+        this.roomGroup.add(leg);
+      });
+      [-0.95, 0.95].forEach((cx) => {
+        const dChairSeat = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 0.42), woodMat);
+        dChairSeat.position.set(3.25 + cx, 0.45, 1.35);
+        this.roomGroup.add(dChairSeat);
+        const dChairBack = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.48, 0.42), woodMat);
+        dChairBack.position.set(3.25 + cx + (cx > 0 ? 0.18 : -0.18), 0.7, 1.35);
+        this.roomGroup.add(dChairBack);
+      });
+      this.addCollider('meja_makan', 'Meja Makan', 3.25, 1.35, 2.1, 1.25);
 
       // 8. Potted Plants
       const plant1 = createPottedPlant(1.1);
-      plant1.position.set(4.15, 0, -1.6);
+      plant1.position.set(4.75, 0, -1.6);
       this.roomGroup.add(plant1);
+      this.addCollider('tanaman_1', 'Pot Tanaman', 4.75, -1.6, 0.65, 0.65);
 
       const plant2 = createPottedPlant(0.95);
-      plant2.position.set(-4.2, 0, -0.35);
+      plant2.position.set(-4.8, 0, -0.35);
       this.roomGroup.add(plant2);
+      this.addCollider('tanaman_2', 'Pot Tanaman', -4.8, -0.35, 0.6, 0.6);
 
-      // 9. Wooden Front Door (Pintu Keluar) + Welcome Mat + Hotspot
+      // 9. Front Door + Welcome Mat + Hotspot
       const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(1.42, 2.55, 0.2), darkWoodMat);
-      doorFrame.position.set(3.85, 1.27, -3.86);
+      doorFrame.position.set(4.15, 1.27, -4.31);
       this.roomGroup.add(doorFrame);
 
       const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(1.2, 2.38, 0.22), woodMat);
-      doorPanel.position.set(3.85, 1.2, -3.84);
+      doorPanel.position.set(4.15, 1.2, -4.29);
       this.roomGroup.add(doorPanel);
 
       const doorHandle = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 10), brassMat);
-      doorHandle.position.set(3.38, 1.18, -3.7);
+      doorHandle.position.set(3.68, 1.18, -4.15);
       this.roomGroup.add(doorHandle);
 
       const welcomeMat = new THREE.Mesh(
         new THREE.BoxGeometry(1.25, 0.03, 0.72),
         new THREE.MeshStandardMaterial({ color: 0xe85d4a, roughness: 0.9 }),
       );
-      welcomeMat.position.set(3.85, 0.015, -3.2);
+      welcomeMat.position.set(4.15, 0.015, -3.65);
       this.roomGroup.add(welcomeMat);
 
-      this.addHotspot('pintu', 'Pintu Keluar', 'Keluar Rumah / Buka Peta', 3.85, -2.85, 1.55);
+      this.addHotspot('pintu', 'Pintu Keluar', 'Keluar Rumah / Buka Peta', 4.15, -3.3, 1.55);
     } else if (loc === 'kantor') {
       const desk = new THREE.Mesh(
         new THREE.BoxGeometry(2.6, 0.8, 1.1),
@@ -938,6 +1063,7 @@ export class ClayWorldScene {
       desk.position.set(0, 0.4, -1.7);
       desk.castShadow = true;
       this.roomGroup.add(desk);
+      this.addCollider('meja_kantor', 'Meja Kantor', 0, -1.7, 2.65, 1.15);
 
       const monitor = new THREE.Mesh(
         new THREE.BoxGeometry(1.05, 0.6, 0.06),
@@ -954,16 +1080,18 @@ export class ClayWorldScene {
         new THREE.BoxGeometry(1.6, 2.3, 0.48),
         new THREE.MeshStandardMaterial({ color: 0x8b6246, roughness: 0.75 }),
       );
-      shelf.position.set(-3.2, 1.15, -3.3);
+      shelf.position.set(-3.4, 1.15, -3.6);
       shelf.castShadow = true;
       this.roomGroup.add(shelf);
+      this.addCollider('rak_kantor', 'Rak Dokumen', -3.4, -3.6, 1.65, 0.55);
 
       const plant = createPottedPlant(1.1);
-      plant.position.set(3.8, 0, -2.8);
+      plant.position.set(4.1, 0, -3.1);
       this.roomGroup.add(plant);
+      this.addCollider('tanaman_kantor', 'Pot Tanaman', 4.1, -3.1, 0.65, 0.65);
 
       this.addHotspot('meja', 'Meja Kerja', 'Kerja Shift Sekarang', 0, -0.7, 1.6);
-      this.addHotspot('pintu', 'Pintu Kantor', 'Pulang / Buka Peta', 3.7, -3.1, 1.5);
+      this.addHotspot('pintu', 'Pintu Kantor', 'Pulang / Buka Peta', 4.0, -3.4, 1.5);
     } else if (loc === 'pilates') {
       [-1.5, 1.5].forEach((x, i) => {
         const mat = new THREE.Mesh(
@@ -983,13 +1111,15 @@ export class ClayWorldScene {
       gymBall.position.set(-3.2, 0.48, -2.1);
       gymBall.castShadow = true;
       this.roomGroup.add(gymBall);
+      this.addCollider('bola_pilates', 'Bola Pilates', -3.2, -2.1, 0.96, 0.96);
 
       const plant = createPottedPlant(1.0);
-      plant.position.set(3.8, 0, -2.8);
+      plant.position.set(4.1, 0, -3.1);
       this.roomGroup.add(plant);
+      this.addCollider('tanaman_pilates', 'Pot Tanaman', 4.1, -3.1, 0.65, 0.65);
 
       this.addHotspot('pilates_mat', 'Matras Pilates & Yoga', 'Mulai Latihan Pilates / Yoga', -1.5, -0.2, 1.6);
-      this.addHotspot('pintu', 'Pintu Studio', 'Keluar / Buka Peta', 3.7, -3.1, 1.5);
+      this.addHotspot('pintu', 'Pintu Studio', 'Keluar / Buka Peta', 4.0, -3.4, 1.5);
     } else if (loc === 'kafe') {
       const counter = new THREE.Mesh(
         new THREE.BoxGeometry(3.4, 1.08, 0.95),
@@ -998,6 +1128,7 @@ export class ClayWorldScene {
       counter.position.set(-1.8, 0.54, -2.5);
       counter.castShadow = true;
       this.roomGroup.add(counter);
+      this.addCollider('bar_kafe', 'Meja Bar Kafe', -1.8, -2.5, 3.45, 1.0);
 
       const espresso = new THREE.Mesh(
         new THREE.BoxGeometry(0.68, 0.56, 0.46),
@@ -1010,23 +1141,24 @@ export class ClayWorldScene {
         new THREE.CylinderGeometry(0.78, 0.78, 0.08, 22),
         new THREE.MeshStandardMaterial({ color: 0xfff8ef, roughness: 0.45 }),
       );
-      tableTop.position.set(1.4, 0.78, 0.4);
+      tableTop.position.set(1.5, 0.78, 0.4);
       tableTop.castShadow = true;
       this.roomGroup.add(tableTop);
+      this.addCollider('meja_kafe', 'Meja Kafe', 1.5, 0.4, 1.55, 1.55);
 
       const tableLeg = new THREE.Mesh(
         new THREE.CylinderGeometry(0.08, 0.26, 0.76, 12),
         new THREE.MeshStandardMaterial({ color: 0x2d231e, roughness: 0.5 }),
       );
-      tableLeg.position.set(1.4, 0.38, 0.4);
+      tableLeg.position.set(1.5, 0.38, 0.4);
       this.roomGroup.add(tableLeg);
 
       const plant = createPottedPlant(1.1);
-      plant.position.set(3.9, 0, -2.5);
+      plant.position.set(4.1, 0, -2.5);
       this.roomGroup.add(plant);
 
-      this.addHotspot('kafe_bar', 'Meja & Bar Kafe', 'Pesan Kopi / Santai di Kafe', 1.4, 0.9, 1.6);
-      this.addHotspot('pintu', 'Pintu Kafe', 'Keluar Kafe / Buka Peta', 3.7, -3.1, 1.5);
+      this.addHotspot('kafe_bar', 'Meja & Bar Kafe', 'Pesan Kopi / Santai di Kafe', 1.5, 1.4, 1.5);
+      this.addHotspot('pintu', 'Pintu Kafe', 'Keluar Kafe / Buka Peta', 4.0, -3.4, 1.5);
     } else if (loc === 'taman') {
       const path = new THREE.Mesh(
         new THREE.RingGeometry(3.2, 5.4, 40),
@@ -1043,19 +1175,21 @@ export class ClayWorldScene {
       bench.position.set(0, 0.23, -2.6);
       bench.castShadow = true;
       this.roomGroup.add(bench);
+      this.addCollider('bangku_taman', 'Bangku Taman', 0, -2.6, 2.15, 0.75);
 
       [
         [-4.2, -3.2, 1.2],
         [4.2, -2.8, 1.3],
         [-4.8, 2.4, 1.0],
         [4.5, 2.8, 1.15],
-      ].forEach(([tx, tz, sc]) => {
+      ].forEach(([tx, tz, sc], idx) => {
         const t = createClayTree(sc);
         t.position.set(tx, 0, tz);
         this.roomGroup.add(t);
+        this.addCollider(`pohon_${idx}`, 'Pohon Taman', tx, tz, 0.9, 0.9);
       });
 
-      this.addHotspot('jogging', 'Jalur Lari Taman', 'Lari Pagi / Olahraga', 0, -1.6, 1.8);
+      this.addHotspot('jogging', 'Jalur Lari Taman', 'Lari Pagi / Olahraga', 0, -1.3, 1.8);
     } else if (loc === 'warung') {
       const cart = new THREE.Mesh(
         new THREE.BoxGeometry(2.5, 1.18, 1.1),
@@ -1064,6 +1198,7 @@ export class ClayWorldScene {
       cart.position.set(0, 0.65, -2.2);
       cart.castShadow = true;
       this.roomGroup.add(cart);
+      this.addCollider('gerobak_warung', 'Gerobak Warung', 0, -2.2, 2.55, 1.15);
 
       const awning = new THREE.Mesh(
         new THREE.BoxGeometry(2.9, 0.14, 1.6),
@@ -1073,7 +1208,7 @@ export class ClayWorldScene {
       awning.rotation.x = 0.14;
       this.roomGroup.add(awning);
 
-      this.addHotspot('warung_jajan', 'Gerobak Jajanan', 'Beli Jajanan Enak', 0, -0.9, 1.8);
+      this.addHotspot('warung_jajan', 'Gerobak Jajanan', 'Beli Jajanan Enak', 0, -0.8, 1.8);
     } else if (loc === 'spbu') {
       const canopy = new THREE.Mesh(
         new THREE.BoxGeometry(5.8, 0.45, 3.2),
@@ -1083,7 +1218,7 @@ export class ClayWorldScene {
       canopy.castShadow = true;
       this.roomGroup.add(canopy);
 
-      [-1.6, 1.6].forEach((x) => {
+      [-1.6, 1.6].forEach((x, idx) => {
         const pump = new THREE.Mesh(
           new THREE.BoxGeometry(0.78, 1.62, 0.62),
           new THREE.MeshStandardMaterial({ color: 0xf7f7f7, roughness: 0.4 }),
@@ -1091,6 +1226,7 @@ export class ClayWorldScene {
         pump.position.set(x, 0.8, -1.8);
         pump.castShadow = true;
         this.roomGroup.add(pump);
+        this.addCollider(`pompa_${idx}`, 'Pompa Bensin', x, -1.8, 0.85, 0.7);
       });
 
       this.addHotspot('spbu_pompa', 'Pompa SPBU', 'Isi Bensin Penuh', 0, -0.5, 2.0);
@@ -1196,27 +1332,130 @@ export class ClayWorldScene {
       });
     }
 
-    const npcColors = [0x6d9dc5, 0xe9c46a, 0xa8dadc, 0xe5989b, 0x95d5b2, 0xb8b8ff];
-    for (let i = 0; i < 6; i++) {
+    // Realistic stylized NPC Cars & Motorcycles on the road
+    const npcColors = [0x6d9dc5, 0xe9c46a, 0xa8dadc, 0xe5989b, 0x95d5b2, 0xb8b8ff, 0xf29e8e, 0x8ecae6];
+    const npcWheelMat = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.85 });
+    const npcGlassMat = new THREE.MeshStandardMaterial({ color: 0x9ad1e8, roughness: 0.2, metalness: 0.15 });
+    const npcSkinMat = new THREE.MeshStandardMaterial({ color: 0xf6c9b4, roughness: 0.65 });
+    const npcHelmetMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.28 });
+
+    for (let i = 0; i < 8; i++) {
       const isCar = i % 2 === 0;
       const npc = new THREE.Group();
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(isCar ? 1.85 : 0.65, isCar ? 1.05 : 0.75, isCar ? 3.5 : 1.5),
-        new THREE.MeshStandardMaterial({ color: npcColors[i], roughness: 0.35 }),
-      );
-      body.position.y = isCar ? 0.65 : 0.52;
-      body.castShadow = true;
-      npc.add(body);
+      const bodyMat = new THREE.MeshStandardMaterial({ color: npcColors[i], roughness: 0.35 });
 
-      const laneX = i % 2 === 0 ? -2.4 : 2.4;
-      const z = -75 + i * 24;
+      if (isCar) {
+        const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.62, 3.65), bodyMat);
+        chassis.position.y = 0.54;
+        chassis.castShadow = true;
+        npc.add(chassis);
+
+        const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.56, 2.05), bodyMat);
+        cabin.position.set(0, 1.06, -0.1);
+        cabin.castShadow = true;
+        npc.add(cabin);
+
+        const win = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.42, 2.12), npcGlassMat);
+        win.position.set(0, 1.04, -0.1);
+        npc.add(win);
+
+        const wGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.22, 12);
+        wGeo.rotateZ(Math.PI / 2);
+        [
+          [-0.86, 0.32, 1.12],
+          [0.86, 0.32, 1.12],
+          [-0.86, 0.32, -1.12],
+          [0.86, 0.32, -1.12],
+        ].forEach(([wx, wy, wz]) => {
+          const w = new THREE.Mesh(wGeo, npcWheelMat);
+          w.position.set(wx, wy, wz);
+          npc.add(w);
+        });
+      } else {
+        // Stylized NPC Motorcycle + Rider
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.32, 1.48), bodyMat);
+        frame.position.set(0, 0.42, 0);
+        frame.castShadow = true;
+        npc.add(frame);
+
+        const shield = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.56, 0.26), bodyMat);
+        shield.position.set(0, 0.66, 0.56);
+        shield.rotation.x = -0.2;
+        npc.add(shield);
+
+        const wGeo = new THREE.CylinderGeometry(0.25, 0.25, 0.16, 12);
+        wGeo.rotateZ(Math.PI / 2);
+        [0.62, -0.62].forEach((wz) => {
+          const w = new THREE.Mesh(wGeo, npcWheelMat);
+          w.position.set(0, 0.25, wz);
+          npc.add(w);
+        });
+
+        const riderTorso = new THREE.Mesh(
+          new THREE.CapsuleGeometry(0.16, 0.32, 4, 8),
+          new THREE.MeshStandardMaterial({ color: i % 3 === 0 ? 0x3b6e8c : 0x5b8c6e, roughness: 0.72 }),
+        );
+        riderTorso.position.set(0, 0.96, -0.08);
+        npc.add(riderTorso);
+
+        const riderHelmet = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 10), npcHelmetMat);
+        riderHelmet.position.set(0, 1.32, -0.06);
+        npc.add(riderHelmet);
+      }
+
+      const laneX = i % 2 === 0 ? -2.45 : 2.35;
+      const z = -75 + i * 23;
       npc.position.set(laneX, 0, z);
+      if (laneX < 0) npc.rotation.y = Math.PI;
       this.drivingGroup.add(npc);
       this.npcVehicles.push({
         group: npc,
         laneX,
-        speed: i % 2 === 0 ? 11 : 17,
+        speed: isCar ? 12 : 16,
         z,
+        kind: isCar ? 'car' : 'moto',
+      });
+    }
+
+    // Pedestrian NPCs strolling on sidewalk curbs
+    const pedShirtColors = [0xf4a2b2, 0x8ecae6, 0xf6bd60, 0xbde0fe];
+    for (let p = 0; p < 4; p++) {
+      const ped = new THREE.Group();
+      const legs = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.12, 0.48, 4, 8),
+        new THREE.MeshStandardMaterial({ color: 0x3d485b, roughness: 0.8 }),
+      );
+      legs.position.y = 0.36;
+      ped.add(legs);
+
+      const torso = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.15, 0.34, 4, 8),
+        new THREE.MeshStandardMaterial({ color: pedShirtColors[p], roughness: 0.72 }),
+      );
+      torso.position.y = 0.94;
+      ped.add(torso);
+
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 10), npcSkinMat);
+      head.position.y = 1.32;
+      ped.add(head);
+
+      const hair = new THREE.Mesh(
+        new THREE.SphereGeometry(0.14, 10, 10),
+        new THREE.MeshStandardMaterial({ color: 0x2d201b, roughness: 0.75 }),
+      );
+      hair.position.set(0, 1.35, -0.02);
+      ped.add(hair);
+
+      const sideX = p % 2 === 0 ? 5.85 : -5.85;
+      const z = -40 + p * 34;
+      ped.position.set(sideX, 0.14, z);
+      this.drivingGroup.add(ped);
+      this.npcVehicles.push({
+        group: ped,
+        laneX: sideX,
+        speed: 1.6,
+        z,
+        kind: 'ped',
       });
     }
   }
@@ -1286,6 +1525,65 @@ export class ClayWorldScene {
     }
   }
 
+  private resolveCollisionsAndCheckBump(
+    dx: number,
+    dz: number,
+    isIndoor: boolean,
+  ) {
+    const r = 0.27;
+    let bumped: FurnitureCollider | null = null;
+
+    // Step X
+    this.playerPos.x += dx;
+    for (const c of this.colliders) {
+      if (
+        this.playerPos.x + r > c.minX &&
+        this.playerPos.x - r < c.maxX &&
+        this.playerPos.y + r > c.minZ &&
+        this.playerPos.y - r < c.maxZ
+      ) {
+        if (dx > 0) this.playerPos.x = c.minX - r;
+        else if (dx < 0) this.playerPos.x = c.maxX + r;
+        bumped = c;
+      }
+    }
+
+    // Step Z
+    this.playerPos.y += dz;
+    for (const c of this.colliders) {
+      if (
+        this.playerPos.x + r > c.minX &&
+        this.playerPos.x - r < c.maxX &&
+        this.playerPos.y + r > c.minZ &&
+        this.playerPos.y - r < c.maxZ
+      ) {
+        if (dz > 0) this.playerPos.y = c.minZ - r;
+        else if (dz < 0) this.playerPos.y = c.maxZ + r;
+        bumped = c;
+      }
+    }
+
+    // Room wall or outdoor perimeter clamp
+    if (isIndoor) {
+      this.playerPos.x = THREE.MathUtils.clamp(this.playerPos.x, -5.05, 5.05);
+      this.playerPos.y = THREE.MathUtils.clamp(this.playerPos.y, -3.95, 4.4);
+    } else {
+      const dist = this.playerPos.length();
+      if (dist > 9.5) {
+        this.playerPos.multiplyScalar(9.5 / dist);
+      }
+    }
+
+    if (bumped) {
+      const now = performance.now();
+      if (now - this.lastBumpAt > 2800 || this.lastBumpedId !== bumped.id) {
+        this.lastBumpAt = now;
+        this.lastBumpedId = bumped.id;
+        this.callbacks.onFurnitureBump?.({ id: bumped.id, label: bumped.label });
+      }
+    }
+  }
+
   private tick = () => {
     if (this.disposed) return;
 
@@ -1305,7 +1603,7 @@ export class ClayWorldScene {
       this.updateAtmosphere(s.gameHour, isIndoor);
 
       if (s.driving.active && this.activeVehicle) {
-        // Driving 3D third-person chase mode
+        this.sleepZzzGroup.visible = false;
         const speedMps = (s.driving.speed / 3.6) * 0.48;
         const laneX = THREE.MathUtils.damp(
           this.activeVehicle.group.position.x,
@@ -1335,38 +1633,59 @@ export class ClayWorldScene {
           if (prop.position.z < -105) prop.position.z += 210;
         });
 
-        this.npcVehicles.forEach((npc) => {
+        this.npcVehicles.forEach((npc, idx) => {
           if (!npc.group.visible) return;
-          const relSpeed = npc.laneX < 0 ? speedMps + npc.speed * 0.4 : speedMps - npc.speed * 0.35;
-          npc.z -= relSpeed * dt;
+          if (npc.kind === 'ped') {
+            npc.z -= (speedMps + npc.speed) * dt;
+            npc.group.position.y = 0.14 + Math.abs(Math.sin(elapsed * 5 + idx)) * 0.04;
+          } else {
+            const relSpeed = npc.laneX < 0 ? speedMps + npc.speed * 0.4 : speedMps - npc.speed * 0.35;
+            npc.z -= relSpeed * dt;
+          }
           if (npc.z < -95) npc.z = 110;
           if (npc.z > 115) npc.z = -90;
           npc.group.position.z = npc.z;
         });
 
-        updateChibiStyle(this.playerRig, s.player.personality, s.player.isNgambek, true);
+        updateHumanStyle(
+          this.playerRig,
+          s.player.role,
+          s.player.personality,
+          s.player.hairColor || '#2D201B',
+          s.player.accessory || 'none',
+          s.player.isNgambek,
+          'sit',
+        );
         this.playerRig.root.visible = true;
-        this.playerRig.root.scale.setScalar(s.player.vehicleTier === 'mobil' ? 0.64 : 0.82);
-        animateChibiWalk(this.playerRig, elapsed, 0, 'idle');
+        this.playerRig.root.scale.setScalar(s.player.vehicleTier === 'mobil' ? 0.56 : 0.72);
+        animateHumanCharacter(this.playerRig, elapsed, dt, 0, 'sit');
 
         if (s.player.vehicleTier === 'mobil') {
-          this.playerRig.root.position.set(laneX - 0.38, 0.38, 0.1);
+          this.playerRig.root.position.set(laneX - 0.38, 0.32, 0.1);
           this.playerRig.root.rotation.y = 0;
         } else {
-          this.playerRig.root.position.set(laneX, 0.38, 0.12);
+          this.playerRig.root.position.set(laneX, 0.34, 0.14);
           this.playerRig.root.rotation.y = 0;
         }
 
         if (s.driving.together && s.partner) {
           this.partnerRig.root.visible = true;
-          updateChibiStyle(this.partnerRig, s.partner.personality, s.partner.isNgambek, true);
-          this.partnerRig.root.scale.setScalar(s.player.vehicleTier === 'mobil' ? 0.64 : 0.82);
-          animateChibiWalk(this.partnerRig, elapsed, 0, 'idle');
+          updateHumanStyle(
+            this.partnerRig,
+            s.partner.role,
+            s.partner.personality,
+            s.partner.hairColor || '#5C3A2B',
+            s.partner.accessory || 'none',
+            s.partner.isNgambek,
+            'sit',
+          );
+          this.partnerRig.root.scale.setScalar(s.player.vehicleTier === 'mobil' ? 0.56 : 0.72);
+          animateHumanCharacter(this.partnerRig, elapsed, dt, 0, 'sit');
           if (s.player.vehicleTier === 'mobil') {
-            this.partnerRig.root.position.set(laneX + 0.38, 0.38, 0.1);
+            this.partnerRig.root.position.set(laneX + 0.38, 0.32, 0.1);
             this.partnerRig.root.rotation.y = 0;
           } else {
-            this.partnerRig.root.position.set(laneX, 0.44, -0.45);
+            this.partnerRig.root.position.set(laneX, 0.4, -0.44);
             this.partnerRig.root.rotation.y = 0;
           }
         } else {
@@ -1374,7 +1693,7 @@ export class ClayWorldScene {
         }
         this.companionRig.root.visible = false;
 
-        _camPos.set(laneX * 0.65 + this.camAngleOffset * 2.2, 3.55, -6.4);
+        _camPos.set(laneX * 0.65 + this.camAngleOffset * 2.2, 3.8, -6.9);
         _camLook.set(laneX * 0.8, 1.35, 6.5);
         this.camera.position.lerp(_camPos, 1 - Math.exp(-5 * dt));
         this.camera.lookAt(_camLook);
@@ -1382,73 +1701,102 @@ export class ClayWorldScene {
         this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 5, dt);
         this.camera.updateProjectionMatrix();
       } else {
-        // FREE-ROAM ON-FOOT MODE
+        // FREE-ROAM ON-FOOT / SIT / SLEEP
         this.playerRig.root.scale.setScalar(1);
         this.partnerRig.root.scale.setScalar(1);
 
-        // Rotate movement relative to camera yaw angle
         const mag = Math.hypot(this.moveInput.x, this.moveInput.y);
         const clampedMag = Math.min(1, mag);
-        if (clampedMag > 0.06) {
-          const walkSpeed = 3.25 * clampedMag;
-          const sinA = Math.sin(this.camAngleOffset);
-          const cosA = Math.cos(this.camAngleOffset);
-          // Forward is -z when camAngleOffset = 0
-          const worldDx = this.moveInput.x * cosA - this.moveInput.y * sinA;
-          const worldDz = -this.moveInput.x * sinA - this.moveInput.y * cosA;
-          const normLen = Math.hypot(worldDx, worldDz) || 1;
-          const vx = (worldDx / normLen) * walkSpeed * dt;
-          const vz = (worldDz / normLen) * walkSpeed * dt;
 
-          this.playerPos.x += vx;
-          this.playerPos.y += vz;
-
-          // Keep inside room/outdoor bounds
-          if (isIndoor) {
-            this.playerPos.x = THREE.MathUtils.clamp(this.playerPos.x, -4.1, 4.1);
-            this.playerPos.y = THREE.MathUtils.clamp(this.playerPos.y, -3.2, 3.5);
-          } else {
-            const dist = this.playerPos.length();
-            if (dist > 9.0) {
-              this.playerPos.multiplyScalar(9.0 / dist);
-            }
-          }
-
-          const targetYaw = Math.atan2(worldDx, worldDz);
-          let diff = targetYaw - this.playerYaw;
-          while (diff > Math.PI) diff -= Math.PI * 2;
-          while (diff < -Math.PI) diff += Math.PI * 2;
-          this.playerYaw += diff * Math.min(1, 11 * dt);
+        if ((s.pose === 'sit' || s.pose === 'sleep') && clampedMag > 0.28) {
+          this.callbacks.onCancelPose?.();
         }
 
-        updateChibiStyle(this.playerRig, s.player.personality, s.player.isNgambek, false);
+        let activePose: CharacterPose = s.pose;
+        if (s.pose === 'sleep') {
+          this.playerRig.root.position.set(-3.4, 0.66, -2.55);
+          this.playerRig.root.rotation.y = Math.PI;
+          this.sleepZzzGroup.visible = true;
+          this.zzzSprites.forEach((sp, i) => {
+            const cycle = (elapsed * 0.65 + i * 0.33) % 1;
+            sp.position.y = 1.15 + cycle * 0.7;
+            sp.position.x = -3.4 + i * 0.18 + Math.sin(elapsed * 2 + i) * 0.08;
+            sp.material.opacity = Math.sin(cycle * Math.PI);
+          });
+        } else if (s.pose === 'sit') {
+          this.sleepZzzGroup.visible = false;
+          this.playerRig.root.position.set(-0.6, 0.0, 0.25);
+          this.playerRig.root.rotation.y = 0;
+        } else {
+          this.sleepZzzGroup.visible = false;
+          if (clampedMag > 0.06) {
+            const walkSpeed = 3.15 * clampedMag;
+            const sinA = Math.sin(this.camAngleOffset);
+            const cosA = Math.cos(this.camAngleOffset);
+            const worldDx = this.moveInput.x * cosA - this.moveInput.y * sinA;
+            const worldDz = -this.moveInput.x * sinA - this.moveInput.y * cosA;
+            const normLen = Math.hypot(worldDx, worldDz) || 1;
+            const vx = (worldDx / normLen) * walkSpeed * dt;
+            const vz = (worldDz / normLen) * walkSpeed * dt;
+
+            this.resolveCollisionsAndCheckBump(vx, vz, isIndoor);
+
+            const targetYaw = Math.atan2(worldDx, worldDz);
+            let diff = targetYaw - this.playerYaw;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            this.playerYaw += diff * Math.min(1, 11 * dt);
+            activePose = 'walk';
+          } else if (s.location === 'pilates') {
+            activePose = 'pilates';
+          }
+
+          this.playerRig.root.position.set(this.playerPos.x, 0, this.playerPos.y);
+          this.playerRig.root.rotation.y = this.playerYaw;
+        }
+
+        updateHumanStyle(
+          this.playerRig,
+          s.player.role,
+          s.player.personality,
+          s.player.hairColor || '#2D201B',
+          s.player.accessory || 'none',
+          s.player.isNgambek,
+          activePose,
+        );
         this.playerRig.root.visible = true;
-        this.playerRig.root.position.set(this.playerPos.x, 0, this.playerPos.y);
-        this.playerRig.root.rotation.y = this.playerYaw;
-        animateChibiWalk(
+        animateHumanCharacter(
           this.playerRig,
           elapsed,
-          clampedMag,
-          s.location === 'pilates' && clampedMag < 0.05 ? 'pilates' : 'idle',
+          dt,
+          activePose === 'walk' ? clampedMag : 0,
+          activePose,
         );
 
         // Partner position when present in current scene
-        const partnerPosX = 0.9;
+        const partnerPosX = 0.85;
         const partnerPosZ = 0.65;
         if (s.partnerTogetherHere && s.partner) {
           this.partnerRig.root.visible = true;
-          updateChibiStyle(this.partnerRig, s.partner.personality, s.partner.isNgambek, false);
+          updateHumanStyle(
+            this.partnerRig,
+            s.partner.role,
+            s.partner.personality,
+            s.partner.hairColor || '#5C3A2B',
+            s.partner.accessory || 'none',
+            s.partner.isNgambek,
+            'idle',
+          );
           this.partnerRig.root.position.set(partnerPosX, 0, partnerPosZ);
           if (s.partner.isNgambek) {
             this.partnerRig.root.rotation.y = Math.PI * 0.75;
           } else {
-            // Look gently toward player
             this.partnerRig.root.rotation.y = Math.atan2(
               this.playerPos.x - partnerPosX,
               this.playerPos.y - partnerPosZ,
             );
           }
-          animateChibiWalk(this.partnerRig, elapsed + 0.7, 0, 'idle');
+          animateHumanCharacter(this.partnerRig, elapsed + 0.7, dt, 0, 'idle');
         } else {
           this.partnerRig.root.visible = false;
         }
@@ -1460,62 +1808,69 @@ export class ClayWorldScene {
           s.player.companionType === 'driver'
         ) {
           this.companionRig.root.visible = true;
-          updateChibiStyle(
+          updateHumanStyle(
             this.companionRig,
+            s.player.companionType === 'driver' ? 'cowok' : s.player.role,
             s.player.companionType === 'driver' ? 'ambis' : 'ceria',
+            '#2D201B',
+            'none',
             false,
-            false,
+            'idle',
           );
           this.companionRig.root.position.set(-1.3, 0, -0.3);
           this.companionRig.root.rotation.y = 0.35;
-          animateChibiWalk(this.companionRig, elapsed + 1.4, 0, 'idle');
+          animateHumanCharacter(this.companionRig, elapsed + 1.4, dt, 0, 'idle');
         } else {
           this.companionRig.root.visible = false;
         }
 
-        // Pulse hotspot rings subtly & compute closest interactable
+        // Hotspots & Proximity
         let closest: NearbyInteractable | null = null;
         let bestDist = Infinity;
 
-        for (const h of this.hotspots) {
-          if (h.ring) {
-            const pulse = 0.94 + Math.sin(elapsed * 3.5) * 0.06;
-            h.ring.scale.setScalar(pulse);
+        if (s.pose !== 'sit' && s.pose !== 'sleep') {
+          for (const h of this.hotspots) {
+            if (h.ring) {
+              const pulse = 0.94 + Math.sin(elapsed * 3.5) * 0.06;
+              h.ring.scale.setScalar(pulse);
+            }
+            const dist = Math.hypot(this.playerPos.x - h.x, this.playerPos.y - h.z);
+            if (dist <= h.radius && dist < bestDist) {
+              bestDist = dist;
+              closest = { id: h.id, label: h.label, actionText: h.actionText };
+            }
           }
-          const dist = Math.hypot(this.playerPos.x - h.x, this.playerPos.y - h.z);
-          if (dist <= h.radius && dist < bestDist) {
-            bestDist = dist;
-            closest = { id: h.id, label: h.label, actionText: h.actionText };
-          }
-        }
 
-        if (s.partnerTogetherHere && s.partner) {
-          const pDist = Math.hypot(this.playerPos.x - partnerPosX, this.playerPos.y - partnerPosZ);
-          if (pDist <= 1.75 && pDist < bestDist) {
-            closest = {
-              id: 'pasangan',
-              label: s.partner.nickname,
-              actionText: `Ngobrol / Peluk ${s.partner.nickname}`,
-            };
+          if (s.partnerTogetherHere && s.partner) {
+            const pDist = Math.hypot(this.playerPos.x - partnerPosX, this.playerPos.y - partnerPosZ);
+            if (pDist <= 1.75 && pDist < bestDist) {
+              closest = {
+                id: 'pasangan',
+                label: s.partner.nickname,
+                actionText: `Ngobrol / Peluk ${s.partner.nickname}`,
+              };
+            }
           }
         }
 
         const nextKey = closest ? closest.id : null;
         if (nextKey !== this.lastNearbyId) {
           this.lastNearbyId = nextKey;
-          this.onProximityChange?.(closest);
+          this.callbacks.onProximityChange?.(closest);
         }
 
-        // Smooth Third-Person Follow Camera behind player
-        const camDist = 5.4;
-        const camHeight = 3.25;
+        // Wider Comfortable Camera View (shows whole room & character clearly)
+        const targetX = s.pose === 'sleep' ? -2.2 : s.pose === 'sit' ? -0.3 : this.playerPos.x * 0.65;
+        const targetZ = s.pose === 'sleep' ? -1.8 : s.pose === 'sit' ? 0.3 : this.playerPos.y * 0.65;
+        const camDist = 7.45;
+        const camHeight = 4.65;
         _camPos.set(
-          this.playerPos.x + Math.sin(this.camAngleOffset) * camDist,
+          targetX + Math.sin(this.camAngleOffset) * camDist,
           camHeight,
-          this.playerPos.y + Math.cos(this.camAngleOffset) * camDist,
+          targetZ + Math.cos(this.camAngleOffset) * camDist,
         );
-        _camLook.set(this.playerPos.x, 1.12, this.playerPos.y);
-        this.camera.position.lerp(_camPos, 1 - Math.exp(-6.5 * dt));
+        _camLook.set(targetX, 1.0, targetZ);
+        this.camera.position.lerp(_camPos, 1 - Math.exp(-6.0 * dt));
         this.camera.lookAt(_camLook);
         this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 46, 5, dt);
         this.camera.updateProjectionMatrix();

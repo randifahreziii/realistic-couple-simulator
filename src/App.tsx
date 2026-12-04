@@ -7,7 +7,9 @@ import { CityMapModal } from './components/CityMapModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GraphicsAudioModal } from './components/GraphicsAudioModal';
 import { ActivePromptCard, HudOverlay } from './components/HudOverlay';
+import { PhoneCallOverlay } from './components/PhoneCallOverlay';
 import { PhoneModal, PhoneTab } from './components/PhoneModal';
+import { SleepAlarmModal } from './components/SleepAlarmModal';
 import {
   StoredUserRecord,
   createCoupleEvent,
@@ -35,6 +37,7 @@ import {
   createAiPartnerProfile,
   filterProfanity,
   generateAiPartnerReply,
+  generateCallReplyText,
   generateDrivingBanter,
 } from './services/partnerAI';
 import {
@@ -44,10 +47,13 @@ import {
 } from './three/ClayWorldScene';
 import {
   CharacterConfig,
+  CharacterPose,
   ChatMessage,
   CoupleEvent,
   CoupleRoomState,
+  DateDestinationOption,
   DrivingSession,
+  FurnitureBumpEvent,
   GraphicsQuality,
   HOUSING_CATALOG,
   HousingTier,
@@ -58,7 +64,9 @@ import {
   ThoughtBubble,
   TimePriority,
   VEHICLE_CATALOG,
+  VIRAL_SPOTS,
   VehicleTier,
+  ViralSpot,
 } from './types/game';
 
 const INITIAL_DRIVING: DrivingSession = {
@@ -75,6 +83,7 @@ const INITIAL_DRIVING: DrivingSession = {
   pitStopResolved: false,
   together: true,
   dialogueIndex: 0,
+  dateChoiceMade: false,
 };
 
 function makeInitialPlayer(uid: string, cfg: CharacterConfig): MemberState {
@@ -115,6 +124,8 @@ export default function App() {
       favoriteFood: 'Nasi Goreng Spesial',
       favoriteDrink: 'Es Kopi Susu Gula Aren',
       personality: 'bucin',
+      hairColor: '#2D201B',
+      accessory: 'none',
       jealousyLevel: 50,
       possessiveLevel: 45,
       noOppositeSexFriends: false,
@@ -147,6 +158,7 @@ export default function App() {
   const [navTarget, setNavTarget] = useState<SceneLocationId | null>(null);
 
   const [phoneModalTab, setPhoneModalTab] = useState<PhoneTab | null>(null);
+  const [activePhoneCall, setActivePhoneCall] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>(() =>
     loadSavedGraphicsQuality(),
@@ -155,9 +167,16 @@ export default function App() {
     soundEngine.getSettings(),
   );
   const [timeSpeed, setTimeSpeed] = useState<1 | 2>(1);
+  const [characterPose, setCharacterPose] = useState<CharacterPose>('idle');
+  const [bumpEvent, setBumpEvent] = useState<FurnitureBumpEvent | null>(null);
+  const [sleepAlarmOpen, setSleepAlarmOpen] = useState(false);
+  const [viralSpot, setViralSpot] = useState<ViralSpot | null>(null);
 
   const eveningPromptedDayRef = useRef(0);
+  const viralPromptedDayRef = useRef(0);
   const interactedTodayRef = useRef(false);
+  const bumpTimeoutRef = useRef<number | null>(null);
+  const sleepTimerRef = useRef<number | null>(null);
   const driveControlsRef = useRef({
     gas: false,
     brake: false,
@@ -315,11 +334,32 @@ export default function App() {
     if (screen !== 'game') return;
     const mount = canvasMountRef.current;
     if (!mount) return;
-    const world = new ClayWorldScene(mount, graphicsQuality, (nearby) => {
-      setNearbyInteractable(nearby);
+    const world = new ClayWorldScene(mount, graphicsQuality, {
+      onProximityChange: (nearby) => {
+        setNearbyInteractable(nearby);
+      },
+      onFurnitureBump: (hit) => {
+        soundEngine.playPop();
+        const evt: FurnitureBumpEvent = {
+          id: `bump_${Date.now()}`,
+          objectId: hit.id,
+          objectLabel: hit.label,
+          reportText: `Ayangg aku barusan nabrak ${hit.label.toLowerCase()} sakit banget 😭`,
+        };
+        setBumpEvent(evt);
+        if (bumpTimeoutRef.current) window.clearTimeout(bumpTimeoutRef.current);
+        bumpTimeoutRef.current = window.setTimeout(() => {
+          setBumpEvent(null);
+        }, 5500);
+      },
+      onCancelPose: () => {
+        setCharacterPose('idle');
+      },
     });
     sceneRef.current = world;
     return () => {
+      if (bumpTimeoutRef.current) window.clearTimeout(bumpTimeoutRef.current);
+      if (sleepTimerRef.current) window.clearTimeout(sleepTimerRef.current);
       world.dispose();
       sceneRef.current = null;
     };
@@ -348,10 +388,21 @@ export default function App() {
       player,
       partner,
       partnerTogetherHere: partnerTogether,
+      pose: characterPose,
       driving,
       quality: graphicsQuality,
     });
-  }, [screen, player, partner, room.housingTier, room.gameHour, room.livingTogether, driving, graphicsQuality]);
+  }, [
+    screen,
+    player,
+    partner,
+    room.housingTier,
+    room.gameHour,
+    room.livingTogether,
+    characterPose,
+    driving,
+    graphicsQuality,
+  ]);
 
   // Keyboard controls for BOTH Free-Roam Walking (WASD/Arrows) & 3D Driving
   useEffect(() => {
@@ -442,6 +493,20 @@ export default function App() {
         let nextComm = prev.communicationLevel;
         let nextRom = prev.romanticLevel;
         let nextStatus: CoupleRoomState['status'] = prev.status;
+
+        // Notifikasi Tempat Viral setiap 3 hari sekali (Hari 1, Hari 4, Hari 7, ...)
+        const isViralCycleDay = (prev.dayCount - 1) % 3 === 0;
+        if (
+          isViralCycleDay &&
+          nextHour >= 10.2 &&
+          nextHour < 18.0 &&
+          viralPromptedDayRef.current !== prev.dayCount
+        ) {
+          viralPromptedDayRef.current = prev.dayCount;
+          const idx = Math.floor((prev.dayCount - 1) / 3) % VIRAL_SPOTS.length;
+          setViralSpot(VIRAL_SPOTS[idx]);
+          soundEngine.playChatNotif();
+        }
 
         // Evening date prompt at 17:00
         if (nextHour >= 17 && eveningPromptedDayRef.current !== prev.dayCount) {
@@ -673,7 +738,7 @@ export default function App() {
           id: 'welcome_1',
           senderUid: ai.uid,
           senderName: ai.nickname,
-          text: `Pagi ${me.nickname}! Aku baru bangun di rumahku nih, nanti kabarin ya kalau mau ketemuan 💕`,
+          text: `Pagiii ${me.nickname}! Baru bangun nihh, nanti kabarin ya kalo mau jalan 💕`,
           kind: 'chat',
           createdAtMs: Date.now(),
         },
@@ -731,7 +796,9 @@ export default function App() {
     purpose: DrivingSession['purpose'],
     destination: SceneLocationId,
     together: boolean,
+    customLabel?: string,
   ) => {
+    const askDest = together && !customLabel && (purpose === 'ngedate' || purpose === 'antar');
     setNavTarget(destination);
     setCityMapOpen(false);
     setDriving({
@@ -739,7 +806,7 @@ export default function App() {
       purpose,
       origin: player.location,
       destination,
-      destinationLabel: LOCATION_LABELS[destination],
+      destinationLabel: customLabel || LOCATION_LABELS[destination],
       progress: 0,
       speed: VEHICLE_CATALOG[player.vehicleTier].maxSpeed * 0.55,
       fuel: driving.fuel < 20 ? 45 : driving.fuel,
@@ -748,7 +815,13 @@ export default function App() {
       pitStopResolved: false,
       together,
       dialogueIndex: 0,
+      dateChoiceMade: !askDest,
     });
+    if (askDest) {
+      window.setTimeout(() => {
+        addBubble('partner', partnerRef.current?.nickname || 'Ayang', 'Mau kemana nih?', 'love');
+      }, 650);
+    }
   };
 
   const maybeTriggerSiPelupa = (loc: SceneLocationId) => {
@@ -1228,7 +1301,7 @@ export default function App() {
     }
   };
 
-  const handleTransferToPartner = (amount: number) => {
+  const handleTransferToPartner = (amount: number, sendReceipt = true) => {
     if (amount <= 0 || amount > player.personalMoney) return;
     interactedTodayRef.current = true;
     syncPlayerAndRoom(
@@ -1246,13 +1319,17 @@ export default function App() {
     pushChatMsg(
       player.uid,
       player.nickname,
-      `Transfer uang sebesar Rp ${amount.toLocaleString('id-ID')} buat kamu ❤️`,
+      sendReceipt
+        ? `STRUK_TRANSFER|${amount}|BCA • 1234 5678 90|${partner?.nickname || 'Ayangg'} ♡`
+        : `Kirim uang jajan Rp ${amount.toLocaleString('id-ID')} buat kamu ❤️`,
       'transfer',
     );
     if (mode === 'solo' && partner) {
       window.setTimeout(() => {
         soundEngine.playChatNotif();
-        const reply = `Wah masuk transferannya!! Makasih banyak ya ayang ${player.nickname} 🥺`;
+        const reply = sendReceipt
+          ? `Wihhh bukti transfernya udah masuk nihh!! Makasih banyak ayangg ${player.nickname} 🥺💕`
+          : `Wah masuk transferannya!! Makasih banyak ya ayang ${player.nickname} 🥺`;
         pushChatMsg(partner.uid, partner.nickname, reply, 'chat');
         addBubble('partner', partner.nickname, reply, 'love');
       }, 650);
@@ -1438,31 +1515,22 @@ export default function App() {
   const handleSpatialAction = (id: NearbyInteractable['id']) => {
     interactedTodayRef.current = true;
     if (id === 'kasur') {
-      syncPlayerAndRoom(
-        {
-          activityLabel: 'Tidur / istirahat di kasur empuk',
-          energy: Math.min(100, player.energy + 38),
-          mood: Math.min(100, player.mood + 12),
-        },
-        { gameHour: Math.min(22.5, room.gameHour + 1.2) },
-      );
-      addBubble('player', player.nickname, 'Nyaman banget rebahan di kasur empuk~');
+      setSleepAlarmOpen(true);
       return;
     }
     if (id === 'pintu') {
+      setCharacterPose('idle');
       setCityMapOpen(true);
       return;
     }
     if (id === 'sofa') {
-      syncPlayerAndRoom(
-        {
-          activityLabel: 'Duduk santai di sofa ruang tamu',
-          energy: Math.min(100, player.energy + 18),
-          mood: Math.min(100, player.mood + 10),
-        },
-        { gameHour: Math.min(22.5, room.gameHour + 0.6) },
-      );
-      addBubble('player', player.nickname, 'Duduk santai di sofa sambil ngecek HP~');
+      setCharacterPose('sit');
+      syncPlayerAndRoom({
+        activityLabel: 'Duduk santai di sofa ruang tamu',
+        energy: Math.min(100, player.energy + 18),
+        mood: Math.min(100, player.mood + 10),
+      });
+      addBubble('player', player.nickname, 'Duduk santai di sofa empuk sambil ngecek HP~');
       return;
     }
     if (id === 'meja') {
@@ -1633,6 +1701,70 @@ export default function App() {
     }
   };
 
+  const handleConfirmSleep = (withAlarm: boolean) => {
+    setSleepAlarmOpen(false);
+    setCharacterPose('sleep');
+    addBubble(
+      'player',
+      player.nickname,
+      withAlarm
+        ? 'Pasang alarm jam 07.00 dulu, selamat malam~ 💤'
+        : 'Tidur nyenyak tanpa alarm ah~ 💤',
+    );
+    if (sleepTimerRef.current) window.clearTimeout(sleepTimerRef.current);
+    sleepTimerRef.current = window.setTimeout(() => {
+      const wakeHour = withAlarm ? 7.0 : 9.4;
+      setCharacterPose('idle');
+      syncPlayerAndRoom(
+        {
+          energy: 100,
+          mood: Math.min(100, playerRef.current.mood + 16),
+          activityLabel: withAlarm ? 'Bangun pagi tepat waktu' : 'Baru bangun agak kesiangan',
+        },
+        {
+          dayCount: roomRef.current.dayCount + 1,
+          gameHour: wakeHour,
+        },
+      );
+      soundEngine.playRomanticChime();
+      addBubble(
+        'player',
+        playerRef.current.nickname,
+        withAlarm
+          ? 'Pagi cerah! Alarm jam 07.00 bunyi tepat waktu ☀️'
+          : 'Aduh kesiangan jam 09.24 soalnya tadi nggak pasang alarm 😅',
+        withAlarm ? 'love' : 'alert',
+      );
+    }, 2300);
+  };
+
+  const handleSelectDateDestination = (opt: DateDestinationOption) => {
+    const viralPick = VIRAL_SPOTS[Math.floor(Math.random() * VIRAL_SPOTS.length)];
+    const finalLabel = opt.id === 'viral' ? viralPick.name : opt.spotTitle;
+    const finalLoc = opt.id === 'viral' ? viralPick.targetLoc : opt.sceneLoc;
+    setNavTarget(finalLoc);
+    setDriving((d) => ({
+      ...d,
+      destination: finalLoc,
+      destinationLabel: finalLabel,
+      dateChoiceMade: true,
+    }));
+    addBubble('player', player.nickname, `Kita ke ${finalLabel} yuk ayang!`, 'love');
+    window.setTimeout(() => {
+      addBubble(
+        'partner',
+        partner?.nickname || 'Ayang',
+        `Gasss! Aku seneng banget diajak ke ${finalLabel} 🥰✨`,
+        'love',
+      );
+    }, 550);
+  };
+
+  const handleReportBump = (bump: FurnitureBumpEvent) => {
+    setBumpEvent(null);
+    handleSendMessage(bump.reportText, 'chat');
+  };
+
   const handleRestartAfterBreakup = async () => {
     if (mode === 'online' && storedUser) {
       await resetBrokenCoupleUser(storedUser.uid, storedUser.pairCode);
@@ -1684,11 +1816,14 @@ export default function App() {
               player={player}
               partner={partner}
               room={room}
+              pose={characterPose}
               driving={driving}
               bubbles={bubbles}
               pendingEvents={pendingIncomingEvents}
               activePrompt={activePrompt}
               nearbyInteractable={nearbyInteractable}
+              bumpEvent={bumpEvent}
+              viralSpot={viralSpot}
               navTarget={navTarget}
               muted={audioSettings.muted}
               onToggleMute={() => {
@@ -1704,6 +1839,40 @@ export default function App() {
                 pushCombinedWalkInput();
               }}
               onTriggerSpatialAction={handleSpatialAction}
+              onStandUp={() => setCharacterPose('idle')}
+              onReportBump={handleReportBump}
+              onDismissBump={() => setBumpEvent(null)}
+              onAcceptViralSpot={(spot) => {
+                setViralSpot(null);
+                interactedTodayRef.current = true;
+                pushChatMsg(
+                  player.uid,
+                  player.nickname,
+                  `Ayangg ke ${spot.name} yuk lagi hits banget nih~ ✨`,
+                  'quick',
+                );
+                if (mode === 'online' && partner && room.coupleId !== 'solo_room') {
+                  createCoupleEvent(room.coupleId, {
+                    fromUid: player.uid,
+                    toUid: partner.uid,
+                    type: 'date_invite',
+                    title: `Tempat Viral: ${spot.name}!`,
+                    detail: `${player.nickname} ngajak ke ${spot.name} (${spot.subtitle}). Gass?`,
+                    itemName: spot.targetLoc,
+                  }).catch(() => {});
+                  addBubble('player', player.nickname, `Ngajak ${partner.nickname} ke ${spot.name}!`);
+                } else {
+                  addBubble(
+                    'partner',
+                    partner?.nickname || 'Ayang',
+                    `Gasss lah!! Aku juga pengen ke ${spot.name} nihhh 🥺✨`,
+                    'love',
+                  );
+                  startDrivingTrip('ngedate', spot.targetLoc, true, spot.name);
+                }
+              }}
+              onDismissViralSpot={() => setViralSpot(null)}
+              onSelectDateDestination={handleSelectDateDestination}
               onResolvePrompt={handleResolvePrompt}
               onResolveIncomingEvent={handleResolveIncomingEvent}
               onDriveInput={(input) => {
@@ -1717,6 +1886,13 @@ export default function App() {
               onUpgradeVehicle={handleUpgradeVehicle}
               onSelectHousing={handleSelectHousing}
             />
+
+            {sleepAlarmOpen && (
+              <SleepAlarmModal
+                onConfirm={handleConfirmSleep}
+                onClose={() => setSleepAlarmOpen(false)}
+              />
+            )}
 
             {cityMapOpen && (
               <CityMapModal
@@ -1743,9 +1919,44 @@ export default function App() {
                 onTransferToPartner={handleTransferToPartner}
                 onDepositSharedSavings={handleDepositSharedSavings}
                 onQuickRequest={handleQuickRequest}
+                onStartPhoneCall={() => {
+                  setPhoneModalTab(null);
+                  setActivePhoneCall(true);
+                }}
                 onCallAction={handleCallAction}
                 onBujukAction={handleBujukAction}
                 onClose={() => setPhoneModalTab(null)}
+              />
+            )}
+
+            {activePhoneCall && (
+              <PhoneCallOverlay
+                partner={partner}
+                onSelectReply={(replyText) => {
+                  interactedTodayRef.current = true;
+                  syncPlayerAndRoom(
+                    {},
+                    {
+                      communicationLevel: Math.min(100, room.communicationLevel + 6),
+                      romanticLevel: Math.min(100, room.romanticLevel + 4),
+                    },
+                  );
+                  addBubble('player', player.nickname, replyText, 'love');
+                  if (mode === 'solo') {
+                    const aiReply = generateCallReplyText(replyText, partner);
+                    window.setTimeout(() => {
+                      soundEngine.playChatNotif();
+                      addBubble('partner', partner?.nickname || 'Ayang', aiReply, 'love');
+                    }, 450);
+                  } else {
+                    pushChatMsg(player.uid, player.nickname, `📞 ${replyText}`, 'chat');
+                  }
+                }}
+                onSwitchToVideoCall={() => {
+                  setActivePhoneCall(false);
+                  setPhoneModalTab('call');
+                }}
+                onEndCall={() => setActivePhoneCall(false)}
               />
             )}
 
